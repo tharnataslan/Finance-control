@@ -1,0 +1,111 @@
+@import 'tailwindcss';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: 'Inter', ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, sans-serif;
+  --color-bg: #f6f7f9;
+  --color-surface: #ffffff;
+  --color-surface-2: #f1f3f6;
+  --color-line: #e5e7eb;
+  --color-ink: #191919;
+  --color-ink-2: #5f6368;
+  --color-ink-3: #8a8f98;
+  --color-brand: #257de0;
+  --color-income: #008a17;
+  --color-expense: #d1442f;
+  --color-warn: #b7791f;
+  --color-over: #c53030;
+  --color-series-income: #257de0;
+  --color-series-expense: #f47230;
+}
+
+.dark {
+  --color-bg: #0f1115;
+  --color-surface: #191b20;
+  --color-surface-2: #22252b;
+  --color-line: #2c3038;
+  --color-ink: #efefef;
+  --color-ink-2: #a5a9b1;
+  --color-ink-3: #7c818a;
+  --color-brand: #338ced;
+  --color-income: #2fbf55;
+  --color-expense: #f07a68;
+  --color-warn: #e0a43a;
+  --color-over: #f06565;
+  --color-series-income: #338ced;
+  --color-series-expense: #e76624;
+  color-scheme: dark;
+}
+
+html {
+  background: var(--color-bg);
+  color: var(--color-ink);
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  font-family: var(--font-sans);
+  font-feature-settings: 'tnum' 1, 'cv11' 1;
+  min-height: 100dvh;
+  overscroll-behavior-y: none;
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+.safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.safe-top {
+  padding-top: env(safe-area-inset-top);
+}
+
+/* Inputs com 16px evitam zoom automático no iPhone. */
+input,
+select,
+textarea {
+  font-size: 16px;
+}
+
+@keyframes fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.animate-in {
+  animation: fade-up 0.22s ease-out both;
+}
+@keyframes sheet-up {
+  from {
+    transform: translateY(24px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+.sheet-in {
+  animation: sheet-up 0.22s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .animate-in,
+  .sheet-in {
+    animation: none;
+  }
+}
+
+.recharts-wrapper:focus,
+.recharts-surface:focus,
+.recharts-sector:focus,
+.recharts-rectangle:focus {
+  outline: none;
+}
