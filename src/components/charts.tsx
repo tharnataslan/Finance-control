@@ -8,7 +8,7 @@ const AXIS = { fontSize: 11, fill: 'var(--color-ink-3)' };
 function TooltipBox({ title, rows }: { title: string; rows: { label: string; value: string; color?: string }[] }) {
   return (
     <div className="min-w-40 rounded-xl border border-line bg-surface px-3 py-2 text-xs shadow-lg">
-      <p className="mb-1 font-medium capitalize text-ink">{title}</p>
+      <p className="mb-1 font-medium text-ink">{title.charAt(0).toUpperCase() + title.slice(1)}</p>
       {rows.map((r) => (
         <p key={r.label} className="flex items-center justify-between gap-4 text-ink-2">
           <span className="flex items-center gap-1.5">
@@ -58,7 +58,7 @@ export function IncomeExpenseBars({ rows, onSelect, height = 240, withYear = fal
           >
             <CartesianGrid vertical={false} stroke="var(--color-line)" />
             <XAxis dataKey="label" tick={AXIS} tickLine={false} axisLine={false} />
-            <YAxis tick={AXIS} tickLine={false} axisLine={false} tickFormatter={formatCompactBRL} width={64} />
+            <YAxis tick={AXIS} tickLine={false} axisLine={false} tickFormatter={formatCompactBRL} width={52} />
             <Tooltip
               cursor={{ fill: 'var(--color-surface-2)' }}
               content={({ active, payload }) =>
@@ -94,11 +94,12 @@ export function CategoryDonut({ slices, max = 7 }: { slices: CategorySlice[]; ma
   const total = slices.reduce((a, s) => a + s.value, 0);
   const restShare = rest.reduce((a, s) => a + (s.share ?? 0), 0);
   return (
-    <div className="flex flex-col items-center gap-4 sm:flex-row sm:items-start">
+    <div className="@container">
+    <div className="flex flex-col items-center gap-4 @md:flex-row @md:items-start">
       <div className="relative size-44 shrink-0">
         <ResponsiveContainer>
           <PieChart>
-            <Pie data={data} dataKey="value" nameKey="name" innerRadius="68%" outerRadius="100%" paddingAngle={data.length > 1 ? 1.5 : 0} stroke="var(--color-surface)" strokeWidth={2} isAnimationActive={false}>
+            <Pie data={data} dataKey="value" nameKey="name" innerRadius="68%" outerRadius="100%" paddingAngle={data.length > 1 ? 1.5 : 0} stroke="var(--color-surface)" strokeWidth={data.length > 1 ? 2 : 0} isAnimationActive={false}>
               {data.map((s) => (
                 <Cell key={s.categoryId} fill={s.color} />
               ))}
@@ -117,16 +118,17 @@ export function CategoryDonut({ slices, max = 7 }: { slices: CategorySlice[]; ma
           <span className="text-sm font-semibold num">{formatBRL(total)}</span>
         </div>
       </div>
-      <ul className="w-full flex-1 space-y-1.5">
+      <ul className="w-full min-w-0 flex-1 space-y-1.5">
         {data.map((s) => (
           <li key={s.categoryId} className="flex items-center gap-2 text-sm">
             <span className="size-2.5 shrink-0 rounded-sm" style={{ background: s.color }} />
             <span className="flex-1 truncate text-ink-2">{s.name}</span>
             <span className="text-xs text-ink-3 num">{formatPercent(s.categoryId === '_rest' ? Math.round(restShare * 10) / 10 : s.share)}</span>
-            <span className="w-28 text-right font-medium num">{formatBRL(s.value)}</span>
+            <span className="shrink-0 text-right font-medium num">{formatBRL(s.value)}</span>
           </li>
         ))}
       </ul>
+    </div>
     </div>
   );
 }
@@ -155,7 +157,7 @@ export function ValueLine({ points, height = 220, area = false, color = 'var(--c
     <>
       <CartesianGrid vertical={false} stroke="var(--color-line)" />
       <XAxis dataKey="label" tick={AXIS} tickLine={false} axisLine={false} />
-      <YAxis tick={AXIS} tickLine={false} axisLine={false} tickFormatter={formatCompactBRL} width={64} />
+      <YAxis tick={AXIS} tickLine={false} axisLine={false} tickFormatter={formatCompactBRL} width={52} />
       {hasNegative && <ReferenceLine y={0} stroke="var(--color-ink-3)" />}
     </>
   );
@@ -172,13 +174,13 @@ export function ValueLine({ points, height = 220, area = false, color = 'var(--c
             </defs>
             {axes}
             {tooltip}
-            <Area type="monotone" dataKey="value" stroke={color} strokeWidth={2} fill="url(#fc-area)" dot={false} activeDot={{ r: 4 }} />
+            <Area animationDuration={500} type="monotone" dataKey="value" stroke={color} strokeWidth={2} fill="url(#fc-area)" dot={false} activeDot={{ r: 4 }} />
           </AreaChart>
         ) : (
           <LineChart {...common}>
             {axes}
             {tooltip}
-            <Line type="monotone" dataKey="value" stroke={color} strokeWidth={2} dot={{ r: 3, fill: color, strokeWidth: 0 }} activeDot={{ r: 5 }} />
+            <Line animationDuration={500} type="monotone" dataKey="value" stroke={color} strokeWidth={2} dot={{ r: 3, fill: color, strokeWidth: 0 }} activeDot={{ r: 5 }} />
           </LineChart>
         )}
       </ResponsiveContainer>
@@ -202,7 +204,7 @@ export function BalanceBars({ rows, onSelect, height = 220 }: { rows: MonthRow[]
         >
           <CartesianGrid vertical={false} stroke="var(--color-line)" />
           <XAxis dataKey="label" tick={AXIS} tickLine={false} axisLine={false} />
-          <YAxis tick={AXIS} tickLine={false} axisLine={false} tickFormatter={formatCompactBRL} width={64} />
+          <YAxis tick={AXIS} tickLine={false} axisLine={false} tickFormatter={formatCompactBRL} width={52} />
           <ReferenceLine y={0} stroke="var(--color-ink-3)" />
           <Tooltip
             cursor={{ fill: 'var(--color-surface-2)' }}

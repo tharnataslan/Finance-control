@@ -4,7 +4,7 @@ import { ArrowDownRight, ArrowUpRight, Check, Inbox, PiggyBank, TrendingDown, Tr
 import { useStore } from '../data/store';
 import { useActions } from '../data/actions';
 import { annualSummary, budgetStatus, change, expensesByCategory, groupByMonth, monthlySeries, totals, type Basis } from '../finance/calc';
-import { addMonths, lastMonths, monthLabel, yearOf } from '../lib/dates';
+import { addMonths, lastMonths, monthLabel, todayISO, yearOf } from '../lib/dates';
 import { formatBRL, formatPercent } from '../lib/money';
 import { MonthPicker, usePeriod } from '../components/period';
 import { PageHeader } from '../components/Layout';
@@ -39,9 +39,10 @@ export default function Dashboard() {
   );
   const catMap = useMemo(() => new Map(data.categories.map((c) => [c.id, c])), [data.categories]);
 
+  const today = todayISO();
   const recent = useMemo(
-    () => [...data.transactions].sort((a, b) => b.date.localeCompare(a.date) || b.created_at.localeCompare(a.created_at)).slice(0, 8),
-    [data.transactions],
+    () => data.transactions.filter((t) => t.date <= today).sort((a, b) => b.date.localeCompare(a.date) || b.created_at.localeCompare(a.created_at)).slice(0, 8),
+    [data.transactions, today],
   );
   const pending = monthTxs.filter((t) => t.status === 'pending').sort((a, b) => a.date.localeCompare(b.date));
 
@@ -76,7 +77,7 @@ export default function Dashboard() {
         <Kpi
           label="Taxa de economia"
           value={formatPercent(cur.savingsRate)}
-          hint={cur.income === 0 ? 'Sem receitas no período' : `Economizado: ${formatBRL(cur.savings)}`}
+          hint={cur.income === 0 ? 'Sem receitas no mês' : `${formatBRL(cur.savings)} poupados`}
           icon={<PiggyBank size={16} />}
           tone="brand"
         />
@@ -216,14 +217,14 @@ function Kpi({ label, value, delta, goodWhenUp, hint, icon, tone, valueTone }: {
       {delta !== undefined ? (
         <p className="mt-1 flex items-center gap-1 text-xs text-ink-3">
           {delta === null ? (
-            'sem base no mês anterior'
+            'sem mês anterior'
           ) : (
             <>
               <span className={cx('inline-flex items-center font-medium', delta === 0 ? 'text-ink-3' : good ? 'text-income' : 'text-over')}>
                 {delta > 0 ? <ArrowUpRight size={14} /> : delta < 0 ? <ArrowDownRight size={14} /> : null}
                 {formatPercent(Math.abs(delta))}
               </span>
-              vs. mês anterior
+              <span className="truncate">vs. anterior</span>
             </>
           )}
         </p>

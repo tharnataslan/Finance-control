@@ -140,10 +140,13 @@ export default function Wealth() {
                           <div className="text-right">
                             <p className={cx('text-sm font-semibold num', a.kind === 'debt' && 'text-over')}>{formatBRL(a.current_cents)}</p>
                             {gain !== null && (
-                              <p className={cx('text-[11px] num', gain >= 0 ? 'text-income' : 'text-over')}>
-                                {gain >= 0 ? '+' : '−'}
-                                {formatBRL(Math.abs(gain))} · aplicado {formatBRL(a.invested_cents!)}
-                              </p>
+                              <>
+                                <p className={cx('text-[11px] num', gain >= 0 ? 'text-income' : 'text-over')}>
+                                  {gain >= 0 ? '+' : '−'}
+                                  {formatBRL(Math.abs(gain))}
+                                </p>
+                                <p className="text-[11px] text-ink-3 num">aplicado {formatBRL(a.invested_cents!)}</p>
+                              </>
                             )}
                           </div>
                           <IconButton label="Editar" onClick={() => setEditing({ account: a })}>

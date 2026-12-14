@@ -20,8 +20,10 @@ export default function Settings() {
   return (
     <div className="space-y-4">
       <PageHeader title="Configurações" subtitle="Categorias, recorrências, backup e preferências" />
-      <div className="-mx-4 overflow-x-auto px-4">
+      <div>
         <Segmented
+          size="sm"
+          className="flex w-full sm:inline-flex sm:w-auto"
           value={tab}
           onChange={setTab}
           options={[
@@ -176,7 +178,7 @@ function CategoryEditor({ category, kind, onClose }: { category?: Category; kind
             <input className={inputCls} value={name} maxLength={60} onChange={(e) => setName(e.target.value)} autoFocus />
           </Field>
         </div>
-        <Field label="Cor">
+        <Field group label="Cor">
           <div className="flex flex-wrap gap-2">
             {CATEGORY_COLORS.map((c) => (
               <button
@@ -191,7 +193,7 @@ function CategoryEditor({ category, kind, onClose }: { category?: Category; kind
             ))}
           </div>
         </Field>
-        <Field label="Ícone">
+        <Field group label="Ícone">
           <div className="grid grid-cols-8 gap-1.5">
             {Object.entries(CATEGORY_ICONS).map(([key, Icon]) => (
               <button
@@ -278,7 +280,7 @@ function Recurrences() {
                   <p className="flex items-center gap-2 truncate text-sm font-medium">
                     {r.description} {!r.active && <Badge>Pausada</Badge>}
                   </p>
-                  <p className="truncate text-xs text-ink-3">
+                  <p className="line-clamp-2 text-xs text-ink-3">
                     {FREQUENCY_LABELS[r.frequency]} · {describe(r)}
                     {r.active && next ? ` · próxima ${formatDate(next)}` : ''}
                   </p>

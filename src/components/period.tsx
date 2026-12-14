@@ -1,6 +1,6 @@
 import { createContext, useContext, useState, type ReactNode } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { addMonths, currentMonth, monthLabel, type MonthKey } from '../lib/dates';
+import { addMonths, currentMonth, monthTitle, type MonthKey } from '../lib/dates';
 import { IconButton } from './ui';
 
 interface PeriodCtx {
@@ -33,8 +33,8 @@ export function MonthPicker() {
       <IconButton label="Mês anterior" className="size-8" onClick={() => setMonth(addMonths(month, -1))}>
         <ChevronLeft size={18} />
       </IconButton>
-      <label className="relative min-w-[9.5rem] cursor-pointer text-center text-sm font-medium capitalize">
-        {monthLabel(month)}
+      <label className="relative min-w-[9.5rem] cursor-pointer text-center text-sm font-medium">
+        {monthTitle(month)}
         <input
           type="month"
           aria-label="Escolher mês"

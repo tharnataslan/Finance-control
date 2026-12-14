@@ -27,13 +27,13 @@ export function formatBRL(cents: Cents): string {
   return `${negative ? '-' : ''}${intPart},${String(cent).padStart(2, '0')}`;
 }
 
-/** Formata de forma compacta para eixos de gráficos (R$ 1,2 mil). */
+/** Formata de forma compacta para eixos de gráficos (1,2 mil). */
 export function formatCompactBRL(cents: Cents): string {
   const reais = cents / 100;
   const abs = Math.abs(reais);
-  if (abs >= 1_000_000) return `R$ ${(reais / 1_000_000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} mi`;
-  if (abs >= 1_000) return `R$ ${(reais / 1_000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} mil`;
-  return `R$ ${Math.round(reais).toLocaleString('pt-BR')}`;
+  if (abs >= 1_000_000) return `${(reais / 1_000_000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} mi`;
+  if (abs >= 1_000) return `${(reais / 1_000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} mil`;
+  return Math.round(reais).toLocaleString('pt-BR');
 }
 
 /** Centavos para string editável "1234,56" (sem símbolo nem milhar). */

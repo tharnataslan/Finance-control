@@ -71,6 +71,12 @@ export function monthLabel(m: MonthKey): string {
   return `${MONTHS[month - 1]} de ${year}`;
 }
 
+/** "Dezembro de 2026" (só a primeira letra maiúscula). */
+export function monthTitle(m: MonthKey): string {
+  const s = monthLabel(m);
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
 export function monthShort(m: MonthKey, withYear = false): string {
   const { year, month } = parseMonth(m);
   return withYear ? `${MONTHS_SHORT[month - 1]}/${String(year).slice(2)}` : MONTHS_SHORT[month - 1];

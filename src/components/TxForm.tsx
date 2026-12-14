@@ -264,7 +264,7 @@ function TxForm({ tx, defaults, onClose }: { tx?: Transaction; defaults?: Partia
         </Field>
 
         {kind !== 'transfer' ? (
-          <Field label={kind === 'refund' ? 'Categoria do gasto estornado' : 'Categoria'} error={errors.category}>
+          <Field group label={kind === 'refund' ? 'Categoria do gasto estornado' : 'Categoria'} error={errors.category}>
             <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
               {cats.map((c) => (
                 <button
@@ -317,7 +317,7 @@ function TxForm({ tx, defaults, onClose }: { tx?: Transaction; defaults?: Partia
           <Field label="Data" error={errors.date}>
             <input type="date" className={inputCls} value={date} onChange={(e) => setDate(e.target.value)} />
           </Field>
-          <Field label="Situação">
+          <Field group label="Situação">
             <Segmented
               value={status}
               onChange={setStatus}

@@ -81,7 +81,7 @@ export default function Transactions() {
 
   return (
     <div className="space-y-4">
-      <PageHeader title="Lançamentos" subtitle={`${filtered.length} lançamento(s) · ${periodLabel}`} actions={<Button onClick={() => openNew()}>Novo lançamento</Button>} />
+      <PageHeader title="Lançamentos" subtitle={`${filtered.length} lançamento(s) · ${periodLabel}`} actions={<Button className="hidden md:inline-flex" onClick={() => openNew()}>Novo lançamento</Button>} />
 
       <Card className="space-y-3">
         <div className="flex gap-2">
@@ -89,7 +89,7 @@ export default function Transactions() {
             <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-3" />
             <input className={cx(inputCls, 'pl-9')} placeholder="Pesquisar descrição ou observação" value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
-          <Button variant="secondary" onClick={() => setShowFilters((v) => !v)} aria-expanded={showFilters}>
+          <Button variant="secondary" onClick={() => setShowFilters((v) => !v)} aria-expanded={showFilters} aria-label="Filtros">
             <Filter size={16} />
             <span className="hidden sm:inline">Filtros</span>
             {activeFilters > 0 && <span className="rounded-full bg-brand px-1.5 text-[11px] text-white">{activeFilters}</span>}
@@ -231,8 +231,8 @@ function Mini({ label, realized, forecast }: { label: string; realized: number; 
   return (
     <div className="rounded-2xl border border-line bg-surface p-3">
       <p className="text-[11px] font-medium text-ink-3">{label}</p>
-      <p className={cx('truncate text-sm font-semibold num sm:text-base', realized < 0 && 'text-over')}>{formatBRL(realized)}</p>
-      {forecast !== realized && <p className="truncate text-[11px] text-ink-3 num">Previsto {formatBRL(forecast)}</p>}
+      <p className={cx('truncate text-[13px] font-semibold num sm:text-base', realized < 0 && 'text-over')}>{formatBRL(realized)}</p>
+      {forecast !== realized && <p className="truncate text-[11px] text-ink-3 num" title="Previsto, incluindo pendentes">prev. {formatBRL(forecast)}</p>}
     </div>
   );
 }

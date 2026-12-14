@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import { X, AlertTriangle, CheckCircle2, Info } from 'lucide-react';
 
 export function cx(...c: (string | false | null | undefined)[]) {
@@ -11,7 +11,7 @@ export function cx(...c: (string | false | null | undefined)[]) {
 
 export function Card({ children, className, title, action }: { children: ReactNode; className?: string; title?: ReactNode; action?: ReactNode }) {
   return (
-    <section className={cx('rounded-2xl border border-line bg-surface p-4 sm:p-5 animate-in', className)}>
+    <section className={cx('min-w-0 rounded-2xl border border-line bg-surface p-4 sm:p-5 animate-in', className)}>
       {(title || action) && (
         <header className="mb-3 flex items-center justify-between gap-2">
           {title && <h2 className="text-sm font-semibold text-ink">{title}</h2>}
@@ -61,12 +61,29 @@ export function IconButton({ label, className, children, ...rest }: ButtonHTMLAt
   );
 }
 
-export function Field({ label, error, hint, children, className }: { label: string; error?: string | null; hint?: ReactNode; children: ReactNode; className?: string }) {
+/**
+ * Rótulo + campo. Com `group`, o conteúdo não é um único campo (ex.: grade de
+ * botões) e o rótulo vira um grupo acessível em vez de <label>, para que cliques
+ * no texto não acionem o primeiro botão.
+ */
+export function Field({ label, error, hint, children, className, group }: { label: string; error?: string | null; hint?: ReactNode; children: ReactNode; className?: string; group?: boolean }) {
+  const id = useId();
+  const extra = error ? <span className="mt-1 block text-xs text-over">{error}</span> : hint ? <span className="mt-1 block text-xs text-ink-3">{hint}</span> : null;
+  if (group)
+    return (
+      <div role="group" aria-labelledby={id} className={cx('block', className)}>
+        <span id={id} className="mb-1.5 block text-xs font-medium text-ink-2">
+          {label}
+        </span>
+        {children}
+        {extra}
+      </div>
+    );
   return (
     <label className={cx('block', className)}>
       <span className="mb-1.5 block text-xs font-medium text-ink-2">{label}</span>
       {children}
-      {error ? <span className="mt-1 block text-xs text-over">{error}</span> : hint ? <span className="mt-1 block text-xs text-ink-3">{hint}</span> : null}
+      {extra}
     </label>
   );
 }
@@ -213,7 +230,7 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
   const confirm = useCallback((o: ConfirmOpts) => new Promise<boolean>((resolve) => setDialog({ ...o, resolve })), []);
   const toast = useCallback((text: string, tone: Toast['tone'] = 'ok', action?: Toast['action']) => {
     const id = ++idRef.current;
-    setToasts((t) => [...t.slice(-2), { id, text, tone, action }]);
+    setToasts([{ id, text, tone, action }]);
     setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), action ? 6000 : 3500);
   }, []);
 

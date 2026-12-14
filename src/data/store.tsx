@@ -175,16 +175,20 @@ export function DataProvider({ household, userId, children }: { household: House
     const pending = new Set<TableName>();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const channel = supabase.channel(`household-${hid}`);
+    const queue = (table: TableName) => {
+      pending.add(table);
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        const list = [...pending];
+        pending.clear();
+        reload(list);
+      }, 400);
+    };
     for (const table of Object.keys(STATE_KEY) as TableName[]) {
-      channel.on('postgres_changes', { event: '*', schema: 'public', table, filter: `household_id=eq.${hid}` }, () => {
-        pending.add(table);
-        clearTimeout(timer);
-        timer = setTimeout(() => {
-          const list = [...pending];
-          pending.clear();
-          reload(list);
-        }, 400);
-      });
+      for (const event of ['INSERT', 'UPDATE'] as const)
+        channel.on('postgres_changes', { event, schema: 'public', table, filter: `household_id=eq.${hid}` }, () => queue(table));
+      // Exclusões não aceitam filtro no Supabase Realtime: escuta todas (só chegam as permitidas pelo RLS).
+      channel.on('postgres_changes', { event: 'DELETE', schema: 'public', table }, () => queue(table));
     }
     channel.subscribe();
     // Ao voltar para o app (iPhone), sincroniza tudo.

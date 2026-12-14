@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { FileDown, FileSpreadsheet, FileText, Trophy, TriangleAlert } from 'lucide-react';
 import { useStore } from '../data/store';
 import { annualSummary, expensesByCategory, inRange, type Basis } from '../finance/calc';
-import { monthLabel, type MonthKey } from '../lib/dates';
+import { monthTitle, type MonthKey } from '../lib/dates';
 import { formatBRL, formatPercent } from '../lib/money';
 import { PageHeader } from '../components/Layout';
 import { YearPicker, usePeriod } from '../components/period';
@@ -73,8 +73,8 @@ export default function Annual() {
             <Trophy size={14} className="text-income" /> Melhor mês
           </p>
           {s.best ? (
-            <button className="text-left text-sm font-semibold capitalize hover:underline" onClick={() => openMonth(s.best!.month)}>
-              {monthLabel(s.best.month)} <span className="font-normal text-ink-3 num">{formatBRL(s.best.balance)}</span>
+            <button className="text-left text-sm font-semibold hover:underline" onClick={() => openMonth(s.best!.month)}>
+              {monthTitle(s.best.month)} <span className="font-normal text-ink-3 num">{formatBRL(s.best.balance)}</span>
             </button>
           ) : (
             <p className="text-sm text-ink-3">—</p>
@@ -83,8 +83,8 @@ export default function Annual() {
             <TriangleAlert size={14} className="text-over" /> Pior mês
           </p>
           {s.worst ? (
-            <button className="text-left text-sm font-semibold capitalize hover:underline" onClick={() => openMonth(s.worst!.month)}>
-              {monthLabel(s.worst.month)} <span className="font-normal text-ink-3 num">{formatBRL(s.worst.balance)}</span>
+            <button className="text-left text-sm font-semibold hover:underline" onClick={() => openMonth(s.worst!.month)}>
+              {monthTitle(s.worst.month)} <span className="font-normal text-ink-3 num">{formatBRL(s.worst.balance)}</span>
             </button>
           ) : (
             <p className="text-sm text-ink-3">—</p>
@@ -132,7 +132,7 @@ export default function Annual() {
                   <tbody className="divide-y divide-line">
                     {s.months.map((m) => (
                       <tr key={m.month} className="cursor-pointer hover:bg-surface-2" onClick={() => openMonth(m.month)}>
-                        <td className="px-1 py-2 capitalize">{monthLabel(m.month)}</td>
+                        <td className="px-1 py-2">{monthTitle(m.month)}</td>
                         <td className="px-1 py-2 text-right num">{formatBRL(m.income)}</td>
                         <td className="px-1 py-2 text-right num">{formatBRL(m.expense)}</td>
                         <td className={cx('px-1 py-2 text-right font-medium num', m.balance < 0 && 'text-over')}>{formatBRL(m.balance)}</td>
