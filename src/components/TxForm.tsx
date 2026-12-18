@@ -1,360 +1,287 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Trash2 } from 'lucide-react';
-import { useStore } from '../data/store';
-import { useActions, norm, type TxInput } from '../data/actions';
-import type { PaymentMethod, Transaction, TxKind, TxStatus } from '../data/types';
-import { PAYMENT_LABELS, STATUS_LABELS } from '../data/types';
-import { centsToInput, formatBRL, parseBRL } from '../lib/money';
-import { formatDate, isValidISODate, todayISO } from '../lib/dates';
-import { Button, Field, Modal, Segmented, cx, inputCls, useFeedback } from './ui';
+/**
+ * Lançamento rápido (prioridade máxima): valor → descrição → categoria → salvar.
+ * Campos extras só aparecem quando necessários (cartão → cartão e parcelas; "Mais opções").
+ * Também usado para editar um lançamento existente.
+ */
+import { useEffect, useMemo, useState } from 'react';
+import { ChevronDown } from 'lucide-react';
+import { todayISO, isValidISODate } from '../lib/dates';
+import { splitInstallments } from '../domain/cards';
+import { createEntry, editTx, type Scope } from '../domain/operations';
+import type { EffectiveTx } from '../domain/ledger';
+import { getInvoice, purchaseInstallments } from '../domain/ledger';
+import type { Category } from '../domain/types';
+import { useStore } from '../app/store';
+import { useUI, type AddPreset } from '../app/ui';
 import { CategoryIcon } from './icons';
+import { Button, Field, MoneyInput, Segmented, Sheet, cx, inputCls, useAsk, useToast } from '../ui/kit';
+import { brl } from '../ui/format';
 
-interface EditorCtx {
-  openNew: (defaults?: Partial<TxInput>) => void;
-  openEdit: (tx: Transaction) => void;
+const LAST_KEY = 'fc-last-entry';
+type Last = { method: 'cash' | 'card'; cardId: string | null };
+const readLast = (): Last => {
+  try {
+    return { method: 'cash', cardId: null, ...JSON.parse(localStorage.getItem(LAST_KEY) ?? '{}') };
+  } catch {
+    return { method: 'cash', cardId: null };
+  }
+};
+
+export function QuickAddSheet() {
+  const { adding, closeAdd, editing, closeEdit } = useUI();
+  if (adding) return <TxFormSheet key="add" preset={adding} onClose={closeAdd} />;
+  if (editing) return <TxFormSheet key={`edit-${editing.id}`} editing={editing} onClose={closeEdit} />;
+  return null;
 }
 
-const Ctx = createContext<EditorCtx | null>(null);
+function TxFormSheet({ preset, editing, onClose }: { preset?: AddPreset; editing?: EffectiveTx; onClose: () => void }) {
+  const { state, ledger, commit } = useStore();
+  const ask = useAsk();
+  const toast = useToast();
+  const { go } = useUI();
+  const last = readLast();
+  const cards = state.cards.filter((c) => !c.archived || c.id === editing?.cardId);
 
-export function useTxEditor() {
-  const c = useContext(Ctx);
-  if (!c) throw new Error('useTxEditor fora do provider');
-  return c;
-}
-
-/** Hook compartilhado para excluir com confirmação e "Desfazer". */
-export function useDeleteTx() {
-  const actions = useActions();
-  const { confirm, toast } = useFeedback();
-  return useCallback(
-    async (tx: Transaction) => {
-      const ok = await confirm({
-        title: 'Excluir lançamento?',
-        message: (
-          <>
-            <strong className="text-ink">{tx.description}</strong> · {formatBRL(tx.amount_cents)} · {formatDate(tx.date)}
-          </>
-        ),
-        confirmLabel: 'Excluir',
-        danger: true,
-      });
-      if (!ok) return false;
-      try {
-        await actions.deleteTx(tx.id);
-        toast('Lançamento excluído.', 'ok', {
-          label: 'Desfazer',
-          run: () => actions.restoreTx(tx).catch((e) => toast(String(e.message ?? e), 'error')),
-        });
-        return true;
-      } catch (e) {
-        toast((e as Error).message, 'error');
-        return false;
-      }
-    },
-    [actions, confirm, toast],
-  );
-}
-
-export function TxEditorProvider({ children }: { children: ReactNode }) {
-  const [state, setState] = useState<{ tx?: Transaction; defaults?: Partial<TxInput>; key: number } | null>(null);
-  const openNew = useCallback((defaults?: Partial<TxInput>) => setState({ defaults, key: Date.now() }), []);
-  const openEdit = useCallback((tx: Transaction) => setState({ tx, key: Date.now() }), []);
-  const value = useMemo(() => ({ openNew, openEdit }), [openNew, openEdit]);
-  return (
-    <Ctx.Provider value={value}>
-      {children}
-      {state && <TxForm key={state.key} tx={state.tx} defaults={state.defaults} onClose={() => setState(null)} />}
-    </Ctx.Provider>
-  );
-}
-
-const KIND_OPTIONS: { value: TxKind; label: string }[] = [
-  { value: 'expense', label: 'Despesa' },
-  { value: 'income', label: 'Receita' },
-  { value: 'transfer', label: 'Transf.' },
-  { value: 'refund', label: 'Estorno' },
-];
-
-function TxForm({ tx, defaults, onClose }: { tx?: Transaction; defaults?: Partial<TxInput>; onClose: () => void }) {
-  const { data } = useStore();
-  const actions = useActions();
-  const deleteTx = useDeleteTx();
-  const { confirm, toast } = useFeedback();
-  const init = tx ?? defaults ?? {};
-
-  const [kind, setKind] = useState<TxKind>(init.kind ?? 'expense');
-  const [amount, setAmount] = useState(init.amount_cents ? centsToInput(init.amount_cents) : '');
-  const [description, setDescription] = useState(init.description ?? '');
-  const [categoryId, setCategoryId] = useState<string | null>(init.category_id ?? null);
-  const [date, setDate] = useState(init.date ?? todayISO());
-  const [status, setStatus] = useState<TxStatus>(init.status ?? (init.date && init.date > todayISO() ? 'pending' : 'done'));
-  const [payment, setPayment] = useState<PaymentMethod | ''>(init.payment_method ?? '');
-  const [notes, setNotes] = useState(init.notes ?? '');
-  const [fromAcc, setFromAcc] = useState(init.from_account_id ?? '');
-  const [toAcc, setToAcc] = useState(init.to_account_id ?? '');
-  const [showMore, setShowMore] = useState(Boolean(init.notes || init.payment_method));
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [kind, setKind] = useState<'income' | 'expense'>(editing ? (editing.kind === 'income' ? 'income' : 'expense') : preset?.kind ?? 'expense');
+  const [amount, setAmount] = useState(editing?.amountCents ?? 0);
+  const [description, setDescription] = useState(editing?.description ?? '');
+  const [categoryId, setCategoryId] = useState<string | null>(editing?.categoryId ?? null);
+  const [method, setMethod] = useState<'cash' | 'card'>(editing?.method ?? preset?.method ?? (last.method === 'card' && cards.length ? 'card' : 'cash'));
+  const [cardId, setCardId] = useState<string | null>(editing?.cardId ?? preset?.cardId ?? (cards.find((c) => c.id === last.cardId) ?? cards[0])?.id ?? null);
+  const [installments, setInstallments] = useState(editing?.installments ?? 1);
+  const [paidInstallments, setPaidInstallments] = useState(editing?.paidInstallments ?? 0);
+  const [date, setDate] = useState(editing?.date ?? todayISO());
+  const [status, setStatus] = useState<'paid' | 'pending'>(editing ? (editing.virtual ? 'pending' : editing.status) : 'paid');
+  const [recurring, setRecurring] = useState(false);
+  const [variable, setVariable] = useState(false);
+  const [notes, setNotes] = useState(editing?.notes ?? '');
+  const [more, setMore] = useState(!!editing);
+  const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const amountRef = useRef<HTMLInputElement>(null);
 
+  const isCard = kind === 'expense' && method === 'card';
+  const categories = useMemo(
+    () => state.categories.filter((c: Category) => c.kind === kind && (!c.archived || c.id === editing?.categoryId)),
+    [state.categories, kind, editing?.categoryId],
+  );
   useEffect(() => {
-    if (!tx) setTimeout(() => amountRef.current?.focus(), 250);
-  }, [tx]);
-
-  // Estorno usa categorias de despesa (abate o gasto daquela categoria).
-  const catKind = kind === 'income' ? 'income' : 'expense';
-  const cats = data.categories.filter((c) => c.kind === catKind && (!c.archived || c.id === categoryId));
-  const accounts = data.accounts.filter((a) => !a.archived);
-
-  // Ao trocar de tipo, limpa categoria incompatível.
+    if (method === 'card' && (!cardId || !cards.some((c) => c.id === cardId)) && cards.length) setCardId(cards[0].id);
+  }, [method, cardId, cards]);
   useEffect(() => {
-    if (kind === 'transfer') return setCategoryId(null);
-    const cat = data.categories.find((c) => c.id === categoryId);
-    if (cat && cat.kind !== catKind) setCategoryId(null);
-  }, [kind, catKind, categoryId, data.categories]);
+    if (categoryId && !categories.some((c) => c.id === categoryId)) setCategoryId(null);
+  }, [categories, categoryId]);
 
-  // Sugestões de descrição (as mais usadas) e categoria automática.
-  const suggestions = useMemo(() => {
-    const map = new Map<string, { text: string; categoryId: string | null; count: number }>();
-    for (const t of data.transactions) {
-      if (t.kind !== kind) continue;
-      const k = norm(t.description);
-      const cur = map.get(k);
-      if (cur) cur.count++;
-      else map.set(k, { text: t.description, categoryId: t.category_id, count: 1 });
-    }
-    return [...map.values()].sort((a, b) => b.count - a.count).slice(0, 50);
-  }, [data.transactions, kind]);
+  const isRecurringEdit = !!editing?.recurrenceId;
+  const perInstallment = isCard && installments > 1 && amount > 0 ? splitInstallments(amount, installments) : null;
 
-  const onDescriptionChange = (v: string) => {
-    setDescription(v);
-    if (!categoryId) {
-      const hit = suggestions.find((s) => norm(s.text) === norm(v));
-      if (hit?.categoryId) setCategoryId(hit.categoryId);
-    }
-  };
-
-  const validate = (): TxInput | null => {
-    const e: Record<string, string> = {};
-    const parsed = parseBRL(amount);
-    if (!parsed.ok) e.amount = parsed.error;
-    else if (parsed.cents <= 0) e.amount = 'O valor deve ser maior que zero. Para devoluções, use "Estorno".';
-    if (!description.trim()) e.description = 'Informe uma descrição.';
-    else if (description.trim().length > 120) e.description = 'Máximo de 120 caracteres.';
-    if (kind !== 'transfer' && !categoryId) e.category = 'Escolha uma categoria.';
-    if (!isValidISODate(date)) e.date = 'Data inválida.';
-    if (kind === 'transfer' && fromAcc && fromAcc === toAcc) e.accounts = 'Origem e destino devem ser diferentes.';
-    if (notes.length > 1000) e.notes = 'Máximo de 1000 caracteres.';
-    setErrors(e);
-    if (Object.keys(e).length || !parsed.ok) return null;
-    return {
-      kind,
-      amount_cents: parsed.cents,
-      description: description.trim(),
-      category_id: kind === 'transfer' ? null : categoryId,
-      date,
-      status,
-      payment_method: payment || null,
-      notes: notes.trim() || null,
-      from_account_id: kind === 'transfer' ? fromAcc || null : null,
-      to_account_id: kind === 'transfer' ? toAcc || null : null,
-    };
-  };
-
-  const save = async (again = false) => {
-    if (saving) return;
-    const input = validate();
-    if (!input) return;
-    const dup = actions.findDuplicate(input, tx?.id);
-    if (dup) {
-      const ok = await confirm({
-        title: 'Possível lançamento duplicado',
-        message: `Já existe "${dup.description}" de ${formatBRL(dup.amount_cents)} em ${formatDate(dup.date)}. Deseja salvar mesmo assim?`,
-        confirmLabel: 'Salvar mesmo assim',
-      });
-      if (!ok) return;
-    }
+  async function save() {
+    setError(null);
+    if (amount <= 0) return setError('Informe o valor.');
+    if (!isValidISODate(date)) return setError('Data inválida.');
+    if (isCard && !cardId) return setError('Escolha o cartão.');
+    const cat = categoryId ?? categories.find((c) => c.name === 'Outros')?.id ?? null;
     setSaving(true);
     try {
-      if (tx) await actions.updateTx(tx.id, input);
-      else await actions.createTx(input);
-      toast(tx ? 'Lançamento atualizado.' : 'Lançamento salvo.');
-      if (again) {
-        setAmount('');
-        setDescription('');
-        setNotes('');
-        amountRef.current?.focus();
-      } else onClose();
+      if (!editing) {
+        await commit(
+          createEntry({
+            kind, amountCents: amount, description: description.trim(), categoryId: cat, method: kind === 'income' ? 'cash' : method,
+            cardId: isCard ? cardId : null, installments: isCard ? installments : 1, paidInstallments: isCard ? paidInstallments : 0,
+            date, status, notes: notes.trim(), recurring, variable,
+          }),
+        );
+        localStorage.setItem(LAST_KEY, JSON.stringify({ method: kind === 'expense' ? method : last.method, cardId: isCard ? cardId : last.cardId }));
+        toast(kind === 'income' ? 'Receita registrada' : 'Despesa registrada');
+      } else {
+        let scope: Scope = 'one';
+        if (isRecurringEdit) {
+          const s = await ask<Scope>({
+            title: 'Alterar lançamento recorrente',
+            message: 'Lançamentos já pagos ou recebidos não são alterados.',
+            choices: [{ value: 'one', label: 'Somente este' }, { value: 'future', label: 'Este e os próximos' }],
+          });
+          if (!s) return setSaving(false);
+          scope = s;
+        }
+        if (editing.method === 'card' && !editing.virtual) {
+          const card = ledger.cardsById.get(editing.cardId!);
+          const paidInv = card && purchaseInstallments(editing, card).some((i) => getInvoice(ledger, i.cardId, i.invoiceMonth).paidCents > 0);
+          if (paidInv && (amount !== editing.amountCents || installments !== editing.installments || cardId !== editing.cardId || date !== editing.date)) {
+            const ok = await ask({
+              title: 'Faturas já pagas',
+              message: 'Esta compra tem parcelas em faturas já pagas. A alteração muda o total dessas faturas e pode deixar diferença a pagar.',
+              choices: [{ value: 'ok', label: 'Alterar mesmo assim' }],
+            });
+            if (!ok) return setSaving(false);
+          }
+        }
+        const base = editTx(state, editing, {
+          description: description.trim(), amountCents: amount, categoryId: cat, date, notes: notes.trim(),
+          status: isCard ? 'paid' : status, method: kind === 'income' ? 'cash' : method, cardId: isCard ? cardId : null,
+        }, scope);
+        // parcelas só existem em compras avulsas no cartão
+        const changes = base.map((c) =>
+          c.table === 'transactions' && c.record.id === editing.id && !c.deleted && !editing.recurrenceId
+            ? { ...c, record: { ...c.record, installments: isCard ? installments : 1, paidInstallments: isCard ? Math.min(paidInstallments, installments - 1) : 0, activeInstallments: isCard ? (editing.activeInstallments !== null ? Math.min(editing.activeInstallments, installments) : null) : null } }
+            : c,
+        );
+        await commit(changes);
+        toast('Alterações salvas');
+      }
+      onClose();
     } catch (e) {
-      toast((e as Error).message, 'error');
+      setError(e instanceof Error ? e.message : String(e));
     } finally {
       setSaving(false);
     }
-  };
-
-  const statusLabels = STATUS_LABELS[kind];
+  }
 
   return (
-    <Modal
+    <Sheet
       open
       onClose={onClose}
-      title={tx ? 'Editar lançamento' : 'Novo lançamento'}
+      title={editing ? 'Editar lançamento' : 'Novo lançamento'}
       footer={
-        <>
-          {tx ? (
-            <Button
-              variant="ghost"
-              className="text-over"
-              aria-label="Excluir"
-              onClick={async () => {
-                if (await deleteTx(tx)) onClose();
-              }}
-            >
-              <Trash2 size={18} />
-            </Button>
-          ) : (
-            <Button variant="secondary" className="flex-1" onClick={() => save(true)} loading={saving}>
-              Salvar e novo
-            </Button>
-          )}
-          <Button className="flex-1" onClick={() => save(false)} loading={saving}>
-            Salvar
-          </Button>
-        </>
+        <Button full onClick={save} disabled={saving}>
+          {saving ? 'Salvando…' : 'Salvar'}
+        </Button>
       }
     >
       <form
         className="space-y-4"
         onSubmit={(e) => {
           e.preventDefault();
-          save(false);
+          void save();
         }}
       >
-        <Segmented value={kind} onChange={setKind} options={KIND_OPTIONS} className="w-full" />
-
-        <Field label="Valor" error={errors.amount}>
-          <div className="relative">
-            <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-lg text-ink-3">R$</span>
-            <input
-              ref={amountRef}
-              className={cx(inputCls, 'h-14 pl-11 text-2xl font-semibold num')}
-              inputMode="decimal"
-              placeholder="0,00"
-              value={amount}
-              onChange={(e) => setAmount(e.target.value.replace(/[^\d.,]/g, ''))}
-              aria-invalid={!!errors.amount}
-            />
-          </div>
-        </Field>
-
-        <Field label="Descrição" error={errors.description}>
-          <input
-            className={inputCls}
-            list="tx-suggestions"
-            placeholder={kind === 'income' ? 'Ex.: Salário' : kind === 'transfer' ? 'Ex.: Aplicação no CDB' : 'Ex.: Mercado'}
-            value={description}
-            maxLength={120}
-            onChange={(e) => onDescriptionChange(e.target.value)}
+        {!editing && (
+          <Segmented
+            label="Tipo"
+            value={kind}
+            onChange={setKind}
+            options={[{ value: 'expense', label: 'Despesa' }, { value: 'income', label: 'Receita' }]}
           />
-          <datalist id="tx-suggestions">
-            {suggestions.map((s) => (
-              <option key={s.text} value={s.text} />
-            ))}
-          </datalist>
-        </Field>
-
-        {kind !== 'transfer' ? (
-          <Field group label={kind === 'refund' ? 'Categoria do gasto estornado' : 'Categoria'} error={errors.category}>
-            <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
-              {cats.map((c) => (
-                <button
-                  type="button"
-                  key={c.id}
-                  onClick={() => setCategoryId(c.id)}
-                  className={cx(
-                    'flex flex-col items-center gap-1 rounded-xl border p-2 text-[11px] leading-tight transition',
-                    categoryId === c.id ? 'border-brand bg-brand/5 text-ink' : 'border-line text-ink-2 hover:bg-surface-2',
-                  )}
-                  aria-pressed={categoryId === c.id}
-                >
-                  <CategoryIcon icon={c.icon} color={c.color} size={30} />
-                  <span className="line-clamp-2 text-center">{c.name}</span>
-                </button>
-              ))}
-            </div>
-          </Field>
-        ) : (
-          <div className="space-y-3 rounded-xl bg-surface-2 p-3">
-            <p className="text-xs text-ink-2">
-              Transferências entre contas próprias e aplicações não contam como receita nem despesa. Atualize os saldos na tela Patrimônio.
-            </p>
-            <div className="grid grid-cols-2 gap-3">
-              <Field label="De (opcional)">
-                <select className={inputCls} value={fromAcc} onChange={(e) => setFromAcc(e.target.value)}>
-                  <option value="">—</option>
-                  {accounts.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.name}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <Field label="Para (opcional)" error={errors.accounts}>
-                <select className={inputCls} value={toAcc} onChange={(e) => setToAcc(e.target.value)}>
-                  <option value="">—</option>
-                  {accounts.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.name}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-            </div>
-          </div>
         )}
-
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="Data" error={errors.date}>
-            <input type="date" className={inputCls} value={date} onChange={(e) => setDate(e.target.value)} />
-          </Field>
-          <Field group label="Situação">
-            <Segmented
-              value={status}
-              onChange={setStatus}
-              className="flex h-11 w-full"
-              size="sm"
-              options={[
-                { value: 'done', label: statusLabels.done },
-                { value: 'pending', label: statusLabels.pending },
-              ]}
-            />
-          </Field>
+        <div className="rounded-2xl bg-surface px-4 py-3">
+          <MoneyInput label="Valor" value={amount} onChange={setAmount} autoFocus={!editing} large />
+          <input
+            aria-label="Descrição"
+            placeholder={kind === 'income' ? 'Descrição (ex.: salário)' : 'Descrição (ex.: mercado)'}
+            value={description}
+            maxLength={200}
+            onChange={(e) => setDescription(e.target.value)}
+            className="mt-1 block min-h-11 w-full border-t border-line bg-transparent pt-2 outline-none"
+            enterKeyHint="done"
+          />
         </div>
 
-        {showMore ? (
-          <>
-            <Field label="Forma de pagamento">
-              <select className={inputCls} value={payment} onChange={(e) => setPayment(e.target.value as PaymentMethod | '')}>
-                <option value="">Não informada</option>
-                {Object.entries(PAYMENT_LABELS).map(([k, v]) => (
-                  <option key={k} value={k}>
-                    {v}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Field label="Observações" error={errors.notes}>
-              <textarea className={cx(inputCls, 'h-20 py-2')} value={notes} maxLength={1000} onChange={(e) => setNotes(e.target.value)} />
-            </Field>
-          </>
-        ) : (
-          <button type="button" className="text-sm font-medium text-brand" onClick={() => setShowMore(true)}>
-            + Forma de pagamento e observações
-          </button>
+        <div>
+          <div className="mb-1 px-1 text-[13px] text-ink2">Categoria</div>
+          <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-5" role="radiogroup" aria-label="Categoria">
+            {categories.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                role="radio"
+                aria-checked={categoryId === c.id}
+                onClick={() => setCategoryId(categoryId === c.id ? null : c.id)}
+                className={cx('flex min-h-[68px] flex-col items-center justify-center gap-1 rounded-xl border px-1 py-1.5 text-[11px] leading-tight', categoryId === c.id ? 'border-accent bg-accent/5' : 'border-transparent bg-surface')}
+              >
+                <CategoryIcon icon={c.icon} color={c.color} size={28} />
+                <span className="line-clamp-2 text-center">{c.name}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {kind === 'expense' && !(editing?.recurrenceId && editing.method === 'card') && (
+          <div className="space-y-3">
+            <Segmented
+              label="Forma de pagamento"
+              value={method}
+              onChange={(m) => {
+                setMethod(m);
+                if (m === 'card' && !cards.length) setError('Cadastre um cartão em Movimentações → Cartões.');
+              }}
+              options={[{ value: 'cash', label: 'À vista' }, { value: 'card', label: 'Cartão de crédito' }]}
+            />
+            {isCard && cards.length > 0 && (
+              <div className="space-y-3 rounded-2xl bg-surface p-3">
+                <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Cartão">
+                  {cards.map((c) => (
+                    <button key={c.id} type="button" role="radio" aria-checked={cardId === c.id} onClick={() => setCardId(c.id)}
+                      className={cx('min-h-10 rounded-full border px-3 text-[14px]', cardId === c.id ? 'border-accent bg-accent/5 text-accent' : 'border-line')}>
+                      {c.name}
+                    </button>
+                  ))}
+                </div>
+                {!editing?.recurrenceId && (
+                  <Field label="Parcelas" hint={perInstallment ? `${installments}x de ${brl(perInstallment[1])}${perInstallment[0] !== perInstallment[1] ? ` (1ª de ${brl(perInstallment[0])})` : ''}` : undefined}>
+                    <select className={inputCls} value={installments} onChange={(e) => setInstallments(Number(e.target.value))} aria-label="Parcelas">
+                      {Array.from({ length: 48 }, (_, i) => i + 1).map((n) => (
+                        <option key={n} value={n}>{n === 1 ? 'À vista (1x)' : `${n}x`}</option>
+                      ))}
+                    </select>
+                  </Field>
+                )}
+              </div>
+            )}
+            {isCard && !cards.length && (
+              <Button variant="secondary" full onClick={() => { onClose(); go('movimentacoes/cartoes'); }}>Cadastrar cartão</Button>
+            )}
+          </div>
         )}
-        {tx?.recurrence_id && <p className="text-xs text-ink-3">Gerado por uma despesa recorrente. Alterações aqui valem só para este lançamento.</p>}
-        <button type="submit" hidden />
+
+        <button type="button" onClick={() => setMore(!more)} className="flex min-h-10 items-center gap-1 px-1 text-[15px] text-accent" aria-expanded={more}>
+          Mais opções <ChevronDown size={16} className={cx('transition-transform', more && 'rotate-180')} />
+        </button>
+        {more && (
+          <div className="space-y-3">
+            <Field label={isCard ? 'Data da compra' : 'Data'}>
+              <input type="date" className={inputCls} value={date} onChange={(e) => setDate(e.target.value)} />
+            </Field>
+            {!isCard && (
+              <Field label="Situação">
+                <Segmented
+                  label="Situação"
+                  value={status}
+                  onChange={setStatus}
+                  options={kind === 'income' ? [{ value: 'paid', label: 'Recebida' }, { value: 'pending', label: 'A receber' }] : [{ value: 'paid', label: 'Paga' }, { value: 'pending', label: 'Pendente' }]}
+                />
+              </Field>
+            )}
+            {!editing && (
+              <label className="flex min-h-12 items-center justify-between rounded-xl bg-surface px-3">
+                <span>Repetir todo mês</span>
+                <input type="checkbox" className="h-5 w-5 accent-[var(--color-accent)]" checked={recurring} onChange={(e) => { setRecurring(e.target.checked); if (e.target.checked) setInstallments(1); }} />
+              </label>
+            )}
+            {recurring && (
+              <label className="flex min-h-12 items-center justify-between rounded-xl bg-surface px-3">
+                <span>
+                  Valor variável <span className="block text-[12px] text-ink2">O valor é uma estimativa e é corrigido ao confirmar</span>
+                </span>
+                <input type="checkbox" className="h-5 w-5 accent-[var(--color-accent)]" checked={variable} onChange={(e) => setVariable(e.target.checked)} />
+              </label>
+            )}
+            {isCard && installments > 1 && !recurring && (
+              <Field label="Parcelas já pagas antes de usar o app" hint="Para compras parceladas antigas: informe quantas parcelas já foram quitadas.">
+                <select className={inputCls} value={paidInstallments} onChange={(e) => setPaidInstallments(Number(e.target.value))}>
+                  {Array.from({ length: installments }, (_, i) => i).map((n) => (
+                    <option key={n} value={n}>{n}</option>
+                  ))}
+                </select>
+              </Field>
+            )}
+            <Field label="Observações">
+              <textarea className={cx(inputCls, 'py-2')} rows={2} value={notes} maxLength={2000} onChange={(e) => setNotes(e.target.value)} />
+            </Field>
+          </div>
+        )}
+        {recurring && isCard && <p className="px-1 text-[13px] text-ink2">Será lançado todo mês no cartão (ex.: assinaturas).</p>}
+        {error && <p className="px-1 text-[14px] text-neg" role="alert">{error}</p>}
+        <button type="submit" className="hidden" />
       </form>
-    </Modal>
+    </Sheet>
   );
 }

@@ -1,0 +1,45 @@
+# Decisões técnicas
+
+Decisões não especificadas no documento do projeto, escolhidas pela opção mais simples, segura
+e sustentável.
+
+1. **Reescrita da v1.** A versão anterior seguia outro plano (convite por "casa", exportação PDF/CSV,
+   sem modo offline). Foram mantidos utilitários de dinheiro/datas, ícones e ícones do PWA; o resto
+   foi refeito para o novo documento.
+2. **Uma linha por dono (`user_id`) em todas as tabelas**, com chave primária `(user_id, id)`.
+   Como o casal usa uma conta só, isso dá isolamento simples via RLS e permite ids
+   determinísticos sem colisão entre contas.
+3. **Exclusão lógica** (`deleted`) em vez de DELETE, para que exclusões sincronizem e não
+   reapareçam. DELETE é bloqueado no banco.
+4. **Concorrência otimista por versão + `last_op_id`** em vez de "última gravação vence": evita
+   perda silenciosa de dados financeiros e torna reenvios idempotentes.
+5. **Mesclagem automática de campos diferentes**; conflito apenas quando o mesmo campo muda nos dois.
+6. **Fila com uma pendência por registro** (estado mais recente) e ids de operação acumulados, para
+   reconhecer envios anteriores cuja resposta se perdeu.
+7. **Busca incremental por `updated_at` do servidor** com sobreposição de 5 minutos (tolerância a
+   transações concorrentes); aplicar a mesma linha duas vezes é inofensivo (versão).
+8. **Realtime apenas como gatilho** de sincronização (o conteúdo vem sempre da busca validada).
+9. **Recorrências geradas sob demanda com ids determinísticos** (recorrência + mês), em vez de
+   gravar centenas de lançamentos futuros: zero duplicidade entre os dois celulares e edição simples.
+   Ao confirmar/editar/excluir uma ocorrência, ela é gravada com esse id.
+10. **Compras parceladas guardadas como uma compra** (valor total + nº de parcelas); as parcelas são
+    calculadas. O total fica disponível nos detalhes e nunca é somado junto com as parcelas.
+11. **Fatura identificada pelo mês de vencimento**; parcelas contam no mês em que a fatura vence.
+12. **Pagamento de fatura com id determinístico (cartão + mês)**, guardando o total pago.
+13. **Saldo inicial nas configurações** (não é lançamento), ajustes de saldo como lançamentos do tipo
+    "ajuste" (não entram em receitas/despesas).
+14. **Orçamento com limites fixos mensais** (valem para todos os meses até serem alterados).
+15. **Patrimônio**: "atualização" registra o valor total investido naquela data; aporte/resgate
+    podem ou não passar pelo saldo disponível (padrão: sim).
+16. **Banco local separado por conta** e apagado ao sair, para não expor dados a outra conta no aparelho.
+17. **Service worker próprio** (sem vite-plugin-pwa, que tinha conflito de dependências): o build
+    gera a lista de arquivos para funcionar offline já após o primeiro acesso.
+18. **Gráficos em SVG próprio** (sem biblioteca), menor e mais rápido.
+19. **Campo de valor estilo app de banco** (dígitos preenchem da direita), teclado numérico no celular.
+20. **Navegação por hash** (`#/movimentacoes/cartoes`) sem biblioteca de rotas; funciona offline e com o botão voltar.
+21. **Modo `e2e` só para testes** (`vite --mode e2e`): aponta para um PostgREST local; é removido do
+    build de produção (verificado: o código não aparece no `dist`).
+22. **Validação dupla**: o app valida cada registro antes de gravar (e na restauração), e o banco
+    tem restrições `check` próprias; um registro recusado pelo servidor bloqueia só a própria pendência.
+23. **Sem ESLint**: o TypeScript estrito (`noUnused*`, `strict`) cobre os erros relevantes sem
+    dependências extras.
