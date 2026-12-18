@@ -94,7 +94,10 @@ saldo realizado no fim do mês.
 - **Limite comprometido** = soma do valor em aberto de todas as faturas (atuais e futuras).
   **Limite disponível** = limite total − comprometido (pode ficar negativo).
 - **Fatura atual** = a fatura em que cairia uma compra feita hoje.
-- **Pagamento**: um registro por fatura (o mesmo id nos dois celulares), com o total pago.
+- **Pagamento**: um registro por fatura e data de pagamento (o mesmo id nos dois celulares); dois
+  pagamentos no mesmo dia somam no mesmo registro. Cada pagamento sai do saldo na própria data, então
+  um pagamento parcial feito em outro mês não altera o saldo histórico. "Desfazer" remove todos os
+  pagamentos daquela fatura.
   Pagamento parcial deixa o restante em aberto. Juros e rotativo não são calculados.
 - **Simulação**: calcula parcelas, faturas afetadas e limite sem gravar nada.
 - **Assinaturas** (recorrência no cartão): cada mês gera uma compra de 1 parcela no dia definido.

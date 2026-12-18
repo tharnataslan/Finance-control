@@ -229,11 +229,12 @@ export function endInstallmentsFrom(tx: EffectiveTx, installment: number): Chang
 }
 
 /**
- * Pagamento de fatura: um registro por fatura (id determinístico por cartão+mês), com o total pago.
- * Reduz o saldo disponível, mas NÃO é despesa (as despesas são as parcelas).
+ * Pagamento de fatura: um registro por fatura e data (id determinístico por cartão+mês+data), para que
+ * pagamentos parciais em datas diferentes saiam do saldo cada um na sua data. Dois pagamentos no mesmo
+ * dia somam no mesmo registro. Reduz o saldo disponível, mas NÃO é despesa (as despesas são as parcelas).
  */
 export function payInvoice(state: FinanceState, inv: Invoice, amountCents: Cents, date: ISODate): Change[] {
-  const id = invoicePaymentId(inv.cardId, inv.month);
+  const id = invoicePaymentId(inv.cardId, inv.month, date);
   const existing = state.invoicePayments.find((p) => p.id === id);
   return [
     put('invoice_payments', {
@@ -247,10 +248,11 @@ export function payInvoice(state: FinanceState, inv: Invoice, amountCents: Cents
   ];
 }
 
+/** Desfaz todos os pagamentos daquela fatura. */
 export function undoInvoicePayment(state: FinanceState, inv: Invoice): Change[] {
-  const id = invoicePaymentId(inv.cardId, inv.month);
-  const existing = state.invoicePayments.find((p) => p.id === id);
-  return existing ? [remove('invoice_payments', existing)] : [];
+  return state.invoicePayments
+    .filter((p) => p.cardId === inv.cardId && p.invoiceMonth === inv.month)
+    .map((p) => remove('invoice_payments', p));
 }
 
 /** Ajuste para que o saldo disponível passe a ser `target`. */

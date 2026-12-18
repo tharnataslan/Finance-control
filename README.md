@@ -76,7 +76,7 @@ foi revogado: exclusões são lógicas (`deleted = true`) para sincronizar corre
 | Comando | O que faz |
 |---|---|
 | `npm run typecheck` | TypeScript estrito |
-| `npm test` | 62 testes: regras financeiras, sincronização (fila, idempotência, conflitos, offline, exclusões, sessão expirada, isolamento), backup |
+| `npm test` | 70 testes (62 originais + 4 do arquivo da auditoria + 4 reproduções próprias): regras financeiras, sincronização (fila, idempotência, conflitos, offline, exclusões, sessão expirada, isolamento), backup |
 | `npm run test:db` | Sobe Postgres 16 + PostgREST locais, aplica o `schema.sql` duas vezes e testa RLS, versões, idempotência e a sincronização real do app (requer Postgres instalado; Linux/macOS) |
 | `npm run test:ui` | Build de produção + dois celulares emulados (iPhone e Android) na mesma conta contra o banco real: lançamento rápido, sincronização, offline com app reaberto, cartão parcelado, conflito, 11 telas sem rolagem horizontal, desktop, manifesto e service worker. Capturas em `ui-shots/` |
 | `npm run build` | Build de produção (`dist/`) |
@@ -125,9 +125,9 @@ Entre com a mesma conta nos dois.
 
 ## Backup e restauração
 
-Mais → Backup → **Gerar arquivo de backup** (JSON versionado com todos os registros; no celular
+Mais → Backup → **Gerar arquivo de backup** (JSON versionado com todos os registros, inclusive a lista de excluídos; no celular
 abre a opção de salvar/compartilhar). **Restaurar** valida o arquivo inteiro (formato, versão,
-cada campo), mostra o resumo e pede confirmação; então substitui os dados (os registros que não
+data de exportação, presença de todas as seções, cada campo; arquivo incompleto é recusado), mostra o resumo e pede confirmação; então substitui os dados (os registros que não
 estão no backup são excluídos) e sincroniza com o outro celular. Backup não é relatório.
 
 ## Limitações conhecidas

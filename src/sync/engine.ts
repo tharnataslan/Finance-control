@@ -181,64 +181,66 @@ export class SyncEngine {
   private async pushEntry(key: string) {
     const maxLoops = this.opts.maxLoops ?? 6;
     for (let loop = 0; loop < maxLoops; loop++) {
-      const entry = await this.db.get('outbox', key);
-      if (!entry || entry.blocked) return;
-      const rec = await this.db.get('records', key);
-      if (!rec) {
+      if (!(await this.db.get('records', key))) {
         await this.db.delete('outbox', key);
         return;
       }
       // Marca como tentada ANTES de enviar: uma edição feita durante o envio ganha novo id de operação.
-      if (!entry.attempted) await this.db.put('outbox', { ...entry, attempted: true });
-      const opId = entry.opIds[entry.opIds.length - 1];
-      const sent = { data: rec.data, deleted: rec.deleted, rev: entry.rev };
+      // Leitura e gravação na mesma transação, para não desfazer uma edição feita nesse intervalo.
+      const marked = await this.markAttempted(key);
+      if (!marked) return;
+      const { entry: current, rec: sentRec } = marked;
+      const opId = current.opIds[current.opIds.length - 1];
+      const sent = { data: sentRec.data, deleted: sentRec.deleted, rev: current.rev };
 
       let result: 'ok' | 'exists' | 'mismatch';
       try {
         result =
-          rec.serverVersion === 0
-            ? await this.remote.insert(rec.table, { id: rec.id, deleted: rec.deleted, opId, data: rec.data })
-            : await this.remote.update(rec.table, { id: rec.id, baseVersion: rec.serverVersion, deleted: rec.deleted, opId, data: rec.data });
+          sentRec.serverVersion === 0
+            ? await this.remote.insert(sentRec.table, { id: sentRec.id, deleted: sentRec.deleted, opId, data: sentRec.data })
+            : await this.remote.update(sentRec.table, { id: sentRec.id, baseVersion: sentRec.serverVersion, deleted: sentRec.deleted, opId, data: sentRec.data });
       } catch (err) {
         if (err instanceof RemoteError && err.kind === 'rejected') {
-          await this.block(entry, rec, { reason: 'rejected', fields: [], message: err.message, remote: null, remoteDeleted: false, remoteVersion: rec.serverVersion });
+          await this.block(key, { reason: 'rejected', fields: [], message: err.message, remote: null, remoteDeleted: false, remoteVersion: sentRec.serverVersion });
           return;
         }
         throw err;
       }
 
       if (result === 'ok') {
-        await this.confirm(key, rec.serverVersion === 0 ? 1 : rec.serverVersion + 1, sent);
+        await this.confirm(key, sentRec.serverVersion === 0 ? 1 : sentRec.serverVersion + 1, sent);
         const after = await this.db.get('outbox', key);
         if (!after) return;
         continue; // houve edição durante o envio: envia de novo
       }
 
-      const server = await this.remote.get(rec.table, rec.id);
+      const server = await this.remote.get(sentRec.table, sentRec.id);
       if (!server) {
-        // Não existe (ou nunca existiu) no servidor: tenta inserir.
-        await this.db.put('records', { ...rec, serverVersion: 0, serverData: null, serverDeleted: false });
+        // Não existe (ou nunca existiu) no servidor: tenta inserir. Só os campos do servidor mudam.
+        await this.setServerState(key, 0, null, false);
         continue;
       }
-      if (server.lastOpId && entry.opIds.includes(server.lastOpId)) {
+      if (server.lastOpId && current.opIds.includes(server.lastOpId)) {
         // Uma tentativa anterior desta mesma pendência já foi aplicada (resposta perdida).
-        await this.db.put('records', { ...rec, serverVersion: server.version, serverData: server.data, serverDeleted: server.deleted });
-        if (sameData(server.data, rec.data) && server.deleted === rec.deleted) {
+        await this.setServerState(key, server.version, server.data, server.deleted);
+        if (sameData(server.data, sentRec.data) && server.deleted === sentRec.deleted) {
           await this.confirm(key, server.version, sent);
           if (!(await this.db.get('outbox', key))) return;
         }
         continue;
       }
-      const m = merge3(rec.serverData, rec.serverDeleted, rec.data, rec.deleted, server);
+      const m = merge3(sentRec.serverData, sentRec.serverDeleted, sentRec.data, sentRec.deleted, server);
       if (!m.ok) {
-        await this.block(entry, rec, m.conflict);
+        // Se houve edição local enquanto consultávamos o servidor, refaz a análise com ela.
+        if (!(await this.unchanged(key, sentRec))) continue;
+        await this.block(key, m.conflict);
         return;
       }
-      const next: LocalRecord = { ...rec, data: m.data, deleted: m.deleted, serverVersion: server.version, serverData: server.data, serverDeleted: server.deleted };
-      await this.db.put('records', next);
+      // Grava a mesclagem somente se o registro não foi editado nesse meio tempo (senão, refaz).
+      if (!(await this.writeMerge(key, sentRec, m.data, m.deleted, server))) continue;
       this.opts.onData?.();
       if (sameData(m.data, server.data) && m.deleted === server.deleted) {
-        await this.confirm(key, server.version, { data: m.data, deleted: m.deleted, rev: entry.rev });
+        await this.confirm(key, server.version, { data: m.data, deleted: m.deleted, rev: sent.rev });
         if (!(await this.db.get('outbox', key))) return;
       }
     }
@@ -254,20 +256,62 @@ export class SyncEngine {
     await tx.done;
   }
 
-  private async block(entry: OutboxEntry, rec: LocalRecord, c: Omit<Conflict, 'key' | 'table' | 'id' | 'at' | 'local' | 'localDeleted'> & Partial<Pick<Conflict, 'local' | 'localDeleted'>>) {
-    const tx = this.db.transaction(['outbox', 'conflicts'], 'readwrite');
-    await tx.objectStore('outbox').put({ ...entry, attempted: true, blocked: true });
-    await tx.objectStore('conflicts').put({
-      key: entry.key,
-      table: entry.table,
-      id: entry.id,
-      at: Date.now(),
-      ...c,
-      local: rec.data,
-      localDeleted: rec.deleted,
-    });
+  private async block(key: string, c: Omit<Conflict, 'key' | 'table' | 'id' | 'at' | 'local' | 'localDeleted'> & Partial<Pick<Conflict, 'local' | 'localDeleted'>>) {
+    const tx = this.db.transaction(['records', 'outbox', 'conflicts'], 'readwrite');
+    const entry = await tx.objectStore('outbox').get(key);
+    const rec = await tx.objectStore('records').get(key);
+    if (entry && rec) {
+      await tx.objectStore('outbox').put({ ...entry, attempted: true, blocked: true });
+      await tx.objectStore('conflicts').put({
+        key,
+        table: entry.table,
+        id: entry.id,
+        at: Date.now(),
+        ...c,
+        local: rec.data,
+        localDeleted: rec.deleted,
+      });
+    }
     await tx.done;
     this.opts.onData?.();
+  }
+
+  /** Marca a pendência como tentada de forma atômica e devolve o estado que será enviado. */
+  private async markAttempted(key: string): Promise<{ entry: OutboxEntry; rec: LocalRecord } | null> {
+    const tx = this.db.transaction(['records', 'outbox'], 'readwrite');
+    const entry = await tx.objectStore('outbox').get(key);
+    const rec = await tx.objectStore('records').get(key);
+    let out: { entry: OutboxEntry; rec: LocalRecord } | null = null;
+    if (entry && rec && !entry.blocked) {
+      const marked = entry.attempted ? entry : { ...entry, attempted: true };
+      if (!entry.attempted) await tx.objectStore('outbox').put(marked);
+      out = { entry: marked, rec };
+    }
+    await tx.done;
+    return out;
+  }
+
+  /** Atualiza só o que se sabe do servidor, preservando os dados locais atuais. */
+  private async setServerState(key: string, version: number, data: Data | null, deleted: boolean) {
+    const tx = this.db.transaction('records', 'readwrite');
+    const rec = await tx.store.get(key);
+    if (rec) await tx.store.put({ ...rec, serverVersion: version, serverData: data, serverDeleted: deleted });
+    await tx.done;
+  }
+
+  private async unchanged(key: string, seen: LocalRecord): Promise<boolean> {
+    const rec = await this.db.get('records', key);
+    return !!rec && rec.deleted === seen.deleted && sameData(rec.data, seen.data);
+  }
+
+  /** Grava o resultado da mesclagem se os dados locais ainda forem os usados nela. */
+  private async writeMerge(key: string, seen: LocalRecord, data: Data, deleted: boolean, server: ServerRow): Promise<boolean> {
+    const tx = this.db.transaction('records', 'readwrite');
+    const rec = await tx.store.get(key);
+    const ok = !!rec && rec.deleted === seen.deleted && sameData(rec.data, seen.data);
+    if (ok) await tx.store.put({ ...rec!, data, deleted, serverVersion: server.version, serverData: server.data, serverDeleted: server.deleted });
+    await tx.done;
+    return ok;
   }
 
   /**

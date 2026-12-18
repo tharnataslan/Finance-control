@@ -25,7 +25,8 @@ e sustentável.
 10. **Compras parceladas guardadas como uma compra** (valor total + nº de parcelas); as parcelas são
     calculadas. O total fica disponível nos detalhes e nunca é somado junto com as parcelas.
 11. **Fatura identificada pelo mês de vencimento**; parcelas contam no mês em que a fatura vence.
-12. **Pagamento de fatura com id determinístico (cartão + mês)**, guardando o total pago.
+12. **Pagamento de fatura com id determinístico (cartão + mês da fatura + data)**: pagamentos parciais
+    em datas diferentes ficam separados e preservam o saldo histórico; no mesmo dia, somam.
 13. **Saldo inicial nas configurações** (não é lançamento), ajustes de saldo como lançamentos do tipo
     "ajuste" (não entram em receitas/despesas).
 14. **Orçamento com limites fixos mensais** (valem para todos os meses até serem alterados).
@@ -43,3 +44,8 @@ e sustentável.
     tem restrições `check` próprias; um registro recusado pelo servidor bloqueia só a própria pendência.
 23. **Sem ESLint**: o TypeScript estrito (`noUnused*`, `strict`) cobre os erros relevantes sem
     dependências extras.
+24. **Correções da auditoria (dez/2026)**: no envio da sincronização, cada leitura+gravação local é
+    atômica e só altera os campos do servidor, então uma edição feita durante o envio nunca é
+    sobrescrita; o backup inclui a seção `deleted` (lápides), para que ocorrências recorrentes
+    excluídas não reapareçam ao restaurar; arquivos sem alguma seção obrigatória ou sem data de
+    exportação são recusados.
