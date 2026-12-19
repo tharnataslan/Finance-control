@@ -1,111 +1,97 @@
 @import 'tailwindcss';
 
-@custom-variant dark (&:where(.dark, .dark *));
-
+/* Tema claro único, minimalista. Cores usadas com moderação. */
 @theme {
-  --font-sans: 'Inter', ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, sans-serif;
-  --color-bg: #f6f7f9;
+  --color-bg: #f5f5f7;
   --color-surface: #ffffff;
-  --color-surface-2: #f1f3f6;
-  --color-line: #e5e7eb;
-  --color-ink: #191919;
-  --color-ink-2: #5f6368;
-  --color-ink-3: #8a8f98;
-  --color-brand: #257de0;
-  --color-income: #008a17;
-  --color-expense: #d1442f;
-  --color-warn: #b7791f;
-  --color-over: #c53030;
-  --color-series-income: #257de0;
-  --color-series-expense: #f47230;
+  --color-fill: #f0f0f3;
+  --color-line: #e5e5ea;
+  --color-ink: #1d1d1f;
+  --color-ink2: #6e6e73;
+  --color-ink3: #8e8e93;
+  --color-pos: #1e8e3e;
+  --color-neg: #d1242f;
+  --color-warn: #b45f06;
+  --color-warnbg: #fff4e5;
+  --color-accent: #0a66d8;
+  --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
 }
 
-.dark {
-  --color-bg: #0f1115;
-  --color-surface: #191b20;
-  --color-surface-2: #22252b;
-  --color-line: #2c3038;
-  --color-ink: #efefef;
-  --color-ink-2: #a5a9b1;
-  --color-ink-3: #7c818a;
-  --color-brand: #338ced;
-  --color-income: #2fbf55;
-  --color-expense: #f07a68;
-  --color-warn: #e0a43a;
-  --color-over: #f06565;
-  --color-series-income: #338ced;
-  --color-series-expense: #e76624;
-  color-scheme: dark;
-}
-
+@layer base {
 html {
+  -webkit-text-size-adjust: 100%;
+  background: var(--color-bg);
+}
+body {
+  margin: 0;
   background: var(--color-bg);
   color: var(--color-ink);
-  -webkit-tap-highlight-color: transparent;
-  -webkit-text-size-adjust: 100%;
-}
-
-body {
   font-family: var(--font-sans);
-  font-feature-settings: 'tnum' 1, 'cv11' 1;
-  min-height: 100dvh;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
   overscroll-behavior-y: none;
+}
+#root {
+  min-height: 100dvh;
+}
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+input,
+select,
+textarea {
+  font-size: 16px; /* evita zoom automático no iPhone */
+}
 }
 
 .num {
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  letter-spacing: -0.01em;
 }
-
-.safe-bottom {
-  padding-bottom: env(safe-area-inset-bottom);
-}
-.safe-top {
+.pt-safe {
   padding-top: env(safe-area-inset-top);
 }
-
-/* Inputs com 16px evitam zoom automático no iPhone. */
-input,
-select,
-textarea {
-  font-size: 16px;
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom);
 }
-
-@keyframes fade-up {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  scrollbar-width: none;
+}
+:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sheet-in {
+    animation: sheet-in 0.22s ease-out;
   }
-  to {
-    opacity: 1;
-    transform: none;
+  .fade-in {
+    animation: fade-in 0.18s ease-out;
   }
 }
-.animate-in {
-  animation: fade-up 0.22s ease-out both;
-}
-@keyframes sheet-up {
+@keyframes sheet-in {
   from {
     transform: translateY(24px);
-    opacity: 0;
+    opacity: 0.6;
   }
   to {
     transform: none;
     opacity: 1;
   }
 }
-.sheet-in {
-  animation: sheet-up 0.22s cubic-bezier(0.2, 0.8, 0.2, 1) both;
-}
-@media (prefers-reduced-motion: reduce) {
-  .animate-in,
-  .sheet-in {
-    animation: none;
+@keyframes fade-in {
+  from {
+    opacity: 0;
   }
-}
-
-.recharts-wrapper:focus,
-.recharts-surface:focus,
-.recharts-sector:focus,
-.recharts-rectangle:focus {
-  outline: none;
+  to {
+    opacity: 1;
+  }
 }

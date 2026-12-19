@@ -1,19 +1,34 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import App from './App';
+import { AuthProvider } from './app/auth';
+import { App } from './App';
 import './index.css';
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-);
-
-if ('serviceWorker' in navigator && import.meta.env.PROD) {
-  window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
+const root = createRoot(document.getElementById('root')!);
+if (import.meta.env.MODE === 'e2e') {
+  // Testes automatizados de interface (removido do build de produção).
+  import('./e2e').then(({ e2eSetup }) => {
+    const { client, session } = e2eSetup();
+    root.render(
+      <StrictMode>
+        <AuthProvider forcedSession={session}>
+          <App client={client} configured />
+        </AuthProvider>
+      </StrictMode>,
+    );
+  });
+} else {
+  root.render(
+    <StrictMode>
+      <AuthProvider>
+        <App />
+      </AuthProvider>
+    </StrictMode>,
+  );
 }
 
-// Acompanha a troca de tema do sistema quando a preferência é "Sistema".
-matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e) => {
-  if ((localStorage.getItem('fc-theme') || 'system') === 'system') document.documentElement.classList.toggle('dark', e.matches);
-});
+if ('serviceWorker' in navigator && import.meta.env.PROD) {
+  const register = () => navigator.serviceWorker.register('/sw.js').catch(() => {});
+  if (document.readyState === 'complete') register();
+  else window.addEventListener('load', register);
+}

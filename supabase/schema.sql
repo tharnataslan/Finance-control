@@ -1,297 +1,238 @@
--- Finance Control — esquema do banco (Supabase / Postgres)
--- Execute este arquivo inteiro uma única vez no SQL Editor do Supabase.
--- Todas as tabelas são protegidas por RLS: cada usuário só enxerga os dados
--- da "casa" (household) da qual é membro.
+-- =====================================================================
+-- Finance Control — configuração completa do banco no Supabase
+-- Cole TODO este arquivo no SQL Editor do Supabase e clique em "Run".
+-- Pode ser executado mais de uma vez sem perder dados.
+--
+-- Modelo de segurança: cada linha pertence a um usuário (user_id). O casal usa UMA conta
+-- compartilhada, então os dois celulares enxergam os mesmos dados. Row Level Security (RLS)
+-- garante que nenhuma outra conta consiga ler, inserir, alterar ou excluir esses dados.
+--
+-- Sincronização: todas as tabelas têm
+--   version     revisão do registro (controle de concorrência otimista; +1 a cada alteração)
+--   deleted     exclusão lógica ("lápide"), para que registros excluídos não reapareçam
+--   last_op_id  id da última operação aplicada (torna o reenvio de uma operação idempotente)
+--   updated_at  carimbo do servidor usado para buscar alterações
+-- =====================================================================
 
-create extension if not exists pgcrypto;
-
--- ---------------------------------------------------------------------------
--- Casa compartilhada e membros
--- ---------------------------------------------------------------------------
-create table public.households (
-  id uuid primary key default gen_random_uuid(),
-  name text not null check (char_length(name) between 1 and 80),
-  invite_code text not null unique,
-  last_backup_at timestamptz,
-  created_at timestamptz not null default now()
-);
-
-create table public.household_members (
-  household_id uuid not null references public.households(id) on delete cascade,
-  user_id uuid not null references auth.users(id) on delete cascade,
-  joined_at timestamptz not null default now(),
-  primary key (household_id, user_id)
-);
-create index on public.household_members (user_id);
-
--- Verifica se o usuário logado é membro da casa. SECURITY DEFINER evita
--- recursão nas políticas de household_members.
-create or replace function public.is_member(hid uuid)
-returns boolean language sql stable security definer set search_path = public as $$
-  select exists (
-    select 1 from public.household_members
-    where household_id = hid and user_id = auth.uid()
-  );
-$$;
-
--- ---------------------------------------------------------------------------
--- Categorias
--- ---------------------------------------------------------------------------
-create table public.categories (
-  id uuid primary key default gen_random_uuid(),
-  household_id uuid not null references public.households(id) on delete cascade,
-  kind text not null check (kind in ('income', 'expense')),
-  name text not null check (char_length(name) between 1 and 60),
-  icon text not null default 'tag',
-  color text not null default '#257de0' check (color ~ '^#[0-9a-fA-F]{6}$'),
-  archived boolean not null default false,
-  sort integer not null default 0,
-  created_at timestamptz not null default now()
-);
-create unique index categories_unique_name on public.categories (household_id, kind, lower(name));
-
--- ---------------------------------------------------------------------------
--- Contas, investimentos e dívidas (patrimônio)
--- ---------------------------------------------------------------------------
-create table public.accounts (
-  id uuid primary key default gen_random_uuid(),
-  household_id uuid not null references public.households(id) on delete cascade,
-  kind text not null check (kind in ('checking', 'emergency', 'investment', 'other_asset', 'debt')),
-  name text not null check (char_length(name) between 1 and 80),
-  institution text,
-  investment_type text,
-  invested_cents bigint check (invested_cents is null or invested_cents >= 0),
-  current_cents bigint not null check (current_cents >= 0),
-  updated_on date not null default current_date,
-  archived boolean not null default false,
-  created_at timestamptz not null default now()
-);
-
-create table public.account_snapshots (
-  id uuid primary key default gen_random_uuid(),
-  household_id uuid not null references public.households(id) on delete cascade,
-  account_id uuid not null references public.accounts(id) on delete cascade,
-  date date not null,
-  value_cents bigint not null check (value_cents >= 0),
-  unique (account_id, date)
-);
-
--- ---------------------------------------------------------------------------
--- Recorrências
--- ---------------------------------------------------------------------------
-create table public.recurrences (
-  id uuid primary key default gen_random_uuid(),
-  household_id uuid not null references public.households(id) on delete cascade,
-  kind text not null check (kind in ('income', 'expense')),
-  description text not null check (char_length(description) between 1 and 120),
-  amount_cents bigint not null check (amount_cents > 0),
-  category_id uuid not null references public.categories(id) on delete restrict,
-  payment_method text check (payment_method in ('cash','pix','debit','credit','bank_transfer','other')),
-  frequency text not null check (frequency in ('weekly', 'monthly', 'yearly')),
-  due_day smallint not null check (due_day between 0 and 31),
-  start_date date not null,
-  end_date date check (end_date is null or end_date >= start_date),
-  active boolean not null default true,
-  generated_until date,
-  created_at timestamptz not null default now()
-);
-
--- ---------------------------------------------------------------------------
--- Lançamentos
--- ---------------------------------------------------------------------------
-create table public.transactions (
-  id uuid primary key default gen_random_uuid(),
-  household_id uuid not null references public.households(id) on delete cascade,
-  kind text not null check (kind in ('income', 'expense', 'refund', 'transfer')),
-  description text not null check (char_length(description) between 1 and 120),
-  amount_cents bigint not null check (amount_cents > 0 and amount_cents <= 99999999999),
-  date date not null,
-  category_id uuid references public.categories(id) on delete restrict,
-  payment_method text check (payment_method in ('cash','pix','debit','credit','bank_transfer','other')),
-  status text not null default 'done' check (status in ('pending', 'done')),
-  notes text check (notes is null or char_length(notes) <= 1000),
-  from_account_id uuid references public.accounts(id) on delete set null,
-  to_account_id uuid references public.accounts(id) on delete set null,
-  recurrence_id uuid references public.recurrences(id) on delete set null,
-  occurrence_date date,
-  created_by uuid default auth.uid(),
-  created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now(),
-  -- Receitas, despesas e estornos exigem categoria; transferências não usam.
-  check ((kind = 'transfer') = (category_id is null)),
-  -- Uma recorrência gera no máximo um lançamento por data.
-  unique (recurrence_id, occurrence_date)
-);
-create index on public.transactions (household_id, date desc);
-create index on public.transactions (category_id);
-
-create or replace function public.touch_updated_at()
-returns trigger language plpgsql as $$
-begin
-  new.updated_at := now();
-  return new;
-end;
-$$;
-create trigger transactions_touch before update on public.transactions
-  for each row execute function public.touch_updated_at();
-
--- ---------------------------------------------------------------------------
--- Orçamento mensal (separado do histórico)
--- ---------------------------------------------------------------------------
-create table public.budgets (
-  household_id uuid not null references public.households(id) on delete cascade,
-  month text not null check (month ~ '^\d{4}-(0[1-9]|1[0-2])$'),
-  total_limit_cents bigint check (total_limit_cents is null or total_limit_cents >= 0),
-  savings_goal_cents bigint check (savings_goal_cents is null or savings_goal_cents >= 0),
-  warn_pct smallint not null default 80 check (warn_pct between 1 and 100),
-  primary key (household_id, month)
-);
-
-create table public.budget_categories (
-  household_id uuid not null references public.households(id) on delete cascade,
-  month text not null check (month ~ '^\d{4}-(0[1-9]|1[0-2])$'),
-  category_id uuid not null references public.categories(id) on delete cascade,
-  limit_cents bigint not null check (limit_cents >= 0),
-  primary key (household_id, month, category_id)
-);
-
--- ---------------------------------------------------------------------------
--- RLS
--- ---------------------------------------------------------------------------
-alter table public.households enable row level security;
-alter table public.household_members enable row level security;
-alter table public.categories enable row level security;
-alter table public.accounts enable row level security;
-alter table public.account_snapshots enable row level security;
-alter table public.recurrences enable row level security;
-alter table public.transactions enable row level security;
-alter table public.budgets enable row level security;
-alter table public.budget_categories enable row level security;
-
-create policy households_select on public.households for select using (public.is_member(id));
-create policy households_update on public.households for update using (public.is_member(id)) with check (public.is_member(id));
-
-create policy members_select on public.household_members for select using (public.is_member(household_id));
-create policy members_leave on public.household_members for delete using (user_id = auth.uid());
+set client_min_messages to warning;
 
 do $$
-declare t text;
 begin
-  foreach t in array array['categories','accounts','account_snapshots','recurrences','transactions','budgets','budget_categories'] loop
-    execute format('create policy %I on public.%I for all using (public.is_member(household_id)) with check (public.is_member(household_id))', t || '_member_all', t);
-  end loop;
+  if to_regclass('public.households') is not null then
+    raise exception 'Este projeto Supabase tem o esquema antigo (v1). Use um projeto novo ou apague as tabelas antigas antes (veja INSTALACAO.md).';
+  end if;
 end $$;
 
--- ---------------------------------------------------------------------------
--- Funções chamadas pelo app
--- ---------------------------------------------------------------------------
+-- Funções de sincronização --------------------------------------------------
 
--- Cria a casa, adiciona o usuário como membro e semeia as categorias padrão.
-create or replace function public.create_household(p_name text)
-returns uuid language plpgsql security definer set search_path = public as $$
-declare hid uuid;
+create or replace function public.fc_before_insert() returns trigger
+language plpgsql security invoker set search_path = public as $$
 begin
-  if auth.uid() is null then raise exception 'not authenticated'; end if;
-  insert into households (name, invite_code)
-    values (p_name, upper(substr(encode(gen_random_bytes(6), 'hex'), 1, 8)))
-    returning id into hid;
-  insert into household_members (household_id, user_id) values (hid, auth.uid());
-  insert into categories (household_id, kind, name, icon, color, sort) values
-    (hid, 'expense', 'Moradia', 'home', '#257de0', 1),
-    (hid, 'expense', 'Alimentação', 'utensils', '#f47230', 2),
-    (hid, 'expense', 'Transporte', 'car', '#00b894', 3),
-    (hid, 'expense', 'Saúde', 'heart-pulse', '#f2a600', 4),
-    (hid, 'expense', 'Lazer', 'party-popper', '#ee7fac', 5),
-    (hid, 'expense', 'Assinaturas', 'repeat', '#008a17', 6),
-    (hid, 'expense', 'Educação', 'graduation-cap', '#6a4ce2', 7),
-    (hid, 'expense', 'Compras pessoais', 'shopping-bag', '#ec4647', 8),
-    (hid, 'expense', 'Financeiro', 'landmark', '#1b64be', 9),
-    (hid, 'expense', 'Outros', 'ellipsis', '#808080', 10),
-    (hid, 'income', 'Salário', 'briefcase', '#257de0', 1),
-    (hid, 'income', 'Renda extra', 'sparkles', '#00b894', 2),
-    (hid, 'income', 'Serviços', 'wrench', '#f47230', 3),
-    (hid, 'income', 'Rendimentos', 'trending-up', '#008a17', 4),
-    (hid, 'income', 'Reembolsos', 'undo-2', '#6a4ce2', 5),
-    (hid, 'income', 'Outros', 'ellipsis', '#808080', 6);
-  return hid;
-end;
-$$;
+  new.user_id := auth.uid();          -- o dono é sempre quem está autenticado
+  if new.user_id is null then
+    raise exception 'não autenticado' using errcode = '42501';
+  end if;
+  new.version := 1;
+  new.updated_at := now();
+  return new;
+end $$;
 
--- Entra numa casa existente pelo código de convite.
-create or replace function public.join_household(p_code text)
-returns uuid language plpgsql security definer set search_path = public as $$
-declare hid uuid;
+create or replace function public.fc_before_update() returns trigger
+language plpgsql security invoker set search_path = public as $$
 begin
-  if auth.uid() is null then raise exception 'not authenticated'; end if;
-  select id into hid from households where invite_code = upper(trim(p_code));
-  if hid is null then raise exception 'invalid invite code'; end if;
-  insert into household_members (household_id, user_id) values (hid, auth.uid())
-    on conflict do nothing;
-  return hid;
-end;
-$$;
+  if new.user_id is distinct from old.user_id or new.id is distinct from old.id then
+    raise exception 'não é permitido alterar dono ou id' using errcode = '42501';
+  end if;
+  if new.version is distinct from old.version + 1 then
+    raise exception 'conflito de versão (esperado %, recebido %)', old.version + 1, new.version using errcode = '40001';
+  end if;
+  new.created_at := old.created_at;
+  new.updated_at := now();
+  return new;
+end $$;
 
--- Gera um novo código de convite (invalida o anterior).
-create or replace function public.rotate_invite_code(p_household uuid)
-returns text language plpgsql security definer set search_path = public as $$
-declare code text;
+-- Macro: colunas comuns + gatilhos + RLS + índice + tempo real
+create or replace function public.fc_setup_table(t text) returns void
+language plpgsql as $$
 begin
-  if not public.is_member(p_household) then raise exception 'forbidden'; end if;
-  code := upper(substr(encode(gen_random_bytes(6), 'hex'), 1, 8));
-  update households set invite_code = code where id = p_household;
-  return code;
-end;
-$$;
+  execute format('alter table public.%I enable row level security', t);
+  execute format('alter table public.%I force row level security', t);
+  execute format('drop trigger if exists %I on public.%I', t || '_bi', t);
+  execute format('create trigger %I before insert on public.%I for each row execute function public.fc_before_insert()', t || '_bi', t);
+  execute format('drop trigger if exists %I on public.%I', t || '_bu', t);
+  execute format('create trigger %I before update on public.%I for each row execute function public.fc_before_update()', t || '_bu', t);
+  execute format('create index if not exists %I on public.%I (user_id, updated_at)', t || '_sync_idx', t);
+  execute format('drop policy if exists %I on public.%I', t || '_select', t);
+  execute format('drop policy if exists %I on public.%I', t || '_insert', t);
+  execute format('drop policy if exists %I on public.%I', t || '_update', t);
+  execute format('create policy %I on public.%I for select to authenticated using (user_id = auth.uid())', t || '_select', t);
+  execute format('create policy %I on public.%I for insert to authenticated with check (user_id = auth.uid())', t || '_insert', t);
+  execute format('create policy %I on public.%I for update to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid())', t || '_update', t);
+  -- Sem política de DELETE: exclusões são lógicas (deleted = true) para sincronizar corretamente.
+  execute format('revoke all on public.%I from anon', t);
+  execute format('revoke delete, truncate on public.%I from authenticated', t);
+  execute format('grant select, insert, update on public.%I to authenticated', t);
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime')
+     and not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t) then
+    execute format('alter publication supabase_realtime add table public.%I', t);
+  end if;
+end $$;
 
--- Restaura um backup completo numa única transação (tudo ou nada).
-create or replace function public.restore_household(p_household uuid, p_data jsonb)
-returns void language plpgsql security invoker set search_path = public as $$
-begin
-  if not public.is_member(p_household) then raise exception 'forbidden'; end if;
+-- Tabelas ------------------------------------------------------------------
 
-  delete from transactions where household_id = p_household;
-  delete from budget_categories where household_id = p_household;
-  delete from budgets where household_id = p_household;
-  delete from recurrences where household_id = p_household;
-  delete from account_snapshots where household_id = p_household;
-  delete from accounts where household_id = p_household;
-  delete from categories where household_id = p_household;
+create table if not exists public.settings (
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  id uuid not null,
+  version integer not null default 1,
+  deleted boolean not null default false,
+  last_op_id uuid,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  initial_balance_cents bigint not null default 0,
+  monthly_budget_cents bigint check (monthly_budget_cents is null or monthly_budget_cents >= 0),
+  primary key (user_id, id)
+);
 
-  insert into categories (id, household_id, kind, name, icon, color, archived, sort)
-    select id, p_household, kind, name, icon, color, archived, sort
-    from jsonb_populate_recordset(null::categories, p_data->'categories');
+create table if not exists public.categories (
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  id uuid not null,
+  version integer not null default 1,
+  deleted boolean not null default false,
+  last_op_id uuid,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  kind text not null check (kind in ('income', 'expense')),
+  name text not null check (length(name) between 1 and 200),
+  color text not null check (color ~ '^#[0-9a-fA-F]{6}$'),
+  icon text not null check (length(icon) <= 40),
+  archived boolean not null default false,
+  budget_cents bigint check (budget_cents is null or budget_cents >= 0),
+  sort integer not null default 0,
+  primary key (user_id, id)
+);
 
-  insert into accounts (id, household_id, kind, name, institution, investment_type, invested_cents, current_cents, updated_on, archived)
-    select id, p_household, kind, name, institution, investment_type, invested_cents, current_cents, updated_on, archived
-    from jsonb_populate_recordset(null::accounts, p_data->'accounts');
+create table if not exists public.cards (
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  id uuid not null,
+  version integer not null default 1,
+  deleted boolean not null default false,
+  last_op_id uuid,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  name text not null check (length(name) between 1 and 200),
+  limit_cents bigint not null check (limit_cents >= 0),
+  closing_day smallint not null check (closing_day between 1 and 31),
+  due_day smallint not null check (due_day between 1 and 31),
+  archived boolean not null default false,
+  primary key (user_id, id)
+);
 
-  insert into account_snapshots (id, household_id, account_id, date, value_cents)
-    select id, p_household, account_id, date, value_cents
-    from jsonb_populate_recordset(null::account_snapshots, p_data->'account_snapshots');
+create table if not exists public.transactions (
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  id uuid not null,
+  version integer not null default 1,
+  deleted boolean not null default false,
+  last_op_id uuid,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  kind text not null check (kind in ('income', 'expense', 'adjustment')),
+  description text not null default '' check (length(description) <= 2000),
+  amount_cents bigint not null,
+  date date not null,
+  category_id uuid,
+  method text not null check (method in ('cash', 'card')),
+  status text not null check (status in ('paid', 'pending')),
+  card_id uuid,
+  installments smallint not null default 1 check (installments between 1 and 120),
+  paid_installments smallint not null default 0 check (paid_installments >= 0 and paid_installments < installments),
+  active_installments smallint check (active_installments is null or active_installments between 0 and 120),
+  notes text not null default '' check (length(notes) <= 2000),
+  recurrence_id uuid,
+  occurrence_month text check (occurrence_month is null or occurrence_month ~ '^\d{4}-(0[1-9]|1[0-2])$'),
+  check (kind = 'adjustment' or amount_cents >= 0),
+  check (not (kind = 'expense' and method = 'card' and card_id is null)),
+  primary key (user_id, id)
+);
 
-  insert into recurrences (id, household_id, kind, description, amount_cents, category_id, payment_method, frequency, due_day, start_date, end_date, active, generated_until)
-    select id, p_household, kind, description, amount_cents, category_id, payment_method, frequency, due_day, start_date, end_date, active, generated_until
-    from jsonb_populate_recordset(null::recurrences, p_data->'recurrences');
+create table if not exists public.recurrences (
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  id uuid not null,
+  version integer not null default 1,
+  deleted boolean not null default false,
+  last_op_id uuid,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  kind text not null check (kind in ('income', 'expense')),
+  description text not null check (length(description) between 1 and 200),
+  amount_cents bigint not null check (amount_cents >= 0),
+  variable boolean not null default false,
+  category_id uuid,
+  method text not null check (method in ('cash', 'card')),
+  card_id uuid,
+  day smallint not null check (day between 1 and 31),
+  start_month text not null check (start_month ~ '^\d{4}-(0[1-9]|1[0-2])$'),
+  end_month text check (end_month is null or end_month ~ '^\d{4}-(0[1-9]|1[0-2])$'),
+  notes text not null default '' check (length(notes) <= 2000),
+  check (end_month is null or end_month >= start_month),
+  primary key (user_id, id)
+);
 
-  insert into transactions (id, household_id, kind, description, amount_cents, date, category_id, payment_method, status, notes, from_account_id, to_account_id, recurrence_id, occurrence_date, created_by, created_at)
-    select id, p_household, kind, description, amount_cents, date, category_id, payment_method, status, notes, from_account_id, to_account_id, recurrence_id, occurrence_date, created_by, coalesce(created_at, now())
-    from jsonb_populate_recordset(null::transactions, p_data->'transactions');
+create table if not exists public.invoice_payments (
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  id uuid not null,
+  version integer not null default 1,
+  deleted boolean not null default false,
+  last_op_id uuid,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  card_id uuid not null,
+  invoice_month text not null check (invoice_month ~ '^\d{4}-(0[1-9]|1[0-2])$'),
+  amount_cents bigint not null check (amount_cents >= 0),
+  date date not null,
+  primary key (user_id, id)
+);
 
-  insert into budgets (household_id, month, total_limit_cents, savings_goal_cents, warn_pct)
-    select p_household, month, total_limit_cents, savings_goal_cents, coalesce(warn_pct, 80)
-    from jsonb_populate_recordset(null::budgets, p_data->'budgets');
+create table if not exists public.investments (
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  id uuid not null,
+  version integer not null default 1,
+  deleted boolean not null default false,
+  last_op_id uuid,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  type text not null check (type in ('contribution', 'withdrawal', 'valuation')),
+  amount_cents bigint not null check (amount_cents >= 0),
+  date date not null,
+  affects_balance boolean not null default true,
+  notes text not null default '' check (length(notes) <= 2000),
+  primary key (user_id, id)
+);
 
-  insert into budget_categories (household_id, month, category_id, limit_cents)
-    select p_household, month, category_id, limit_cents
-    from jsonb_populate_recordset(null::budget_categories, p_data->'budget_categories');
-end;
-$$;
+create table if not exists public.goals (
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  id uuid not null,
+  version integer not null default 1,
+  deleted boolean not null default false,
+  last_op_id uuid,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  name text not null check (length(name) between 1 and 200),
+  target_cents bigint not null check (target_cents >= 0),
+  saved_cents bigint not null default 0 check (saved_cents >= 0),
+  deadline date,
+  monthly_cents bigint check (monthly_cents is null or monthly_cents >= 0),
+  archived boolean not null default false,
+  primary key (user_id, id)
+);
 
-grant execute on function public.create_household(text) to authenticated;
-grant execute on function public.join_household(text) to authenticated;
-grant execute on function public.rotate_invite_code(uuid) to authenticated;
-grant execute on function public.restore_household(uuid, jsonb) to authenticated;
+select public.fc_setup_table(t)
+from unnest(array['settings', 'categories', 'cards', 'transactions', 'recurrences', 'invoice_payments', 'investments', 'goals']) as t;
 
--- Atualizações em tempo real (os dois aparelhos veem as mudanças na hora).
-alter publication supabase_realtime add table public.transactions, public.categories, public.budgets,
-  public.budget_categories, public.recurrences, public.accounts, public.account_snapshots;
+-- Somente o dono executa as funções internas.
+revoke all on function public.fc_setup_table(text) from public, anon, authenticated;
+
+-- Pronto. Verificação rápida (deve listar 8 tabelas com rls = true):
+select tablename, rowsecurity as rls from pg_tables
+where schemaname = 'public'
+  and tablename in ('settings', 'categories', 'cards', 'transactions', 'recurrences', 'invoice_payments', 'investments', 'goals')
+order by tablename;
