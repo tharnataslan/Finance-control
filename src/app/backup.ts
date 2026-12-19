@@ -2,7 +2,10 @@
  * Backup manual (JSON estruturado e versionado). Não é relatório: contém todos os registros
  * para restauração completa. A restauração valida tudo antes e só substitui após confirmação.
  */
-import { TABLES, type TableName } from '../domain/types';
+import { SETTINGS_ID, TABLES, type Recurrence, type TableName } from '../domain/types';
+import { occurrenceId } from '../domain/ids';
+import { virtualOccurrence } from '../domain/ledger';
+import { stripVirtual } from '../domain/operations';
 import { validateRecord } from '../domain/validation';
 import type { Change } from '../domain/operations';
 import type { LocalRecord } from '../sync/types';
@@ -61,15 +64,33 @@ export function parseBackup(text: string): ParseResult {
   }
   const b = json as Partial<BackupFile>;
   if (!b || b.format !== BACKUP_FORMAT) return { ok: false, error: 'Este arquivo não é um backup do Finance Control.' };
-  if (typeof b.version !== 'number' || b.version > BACKUP_VERSION) return { ok: false, error: 'Versão de backup não suportada. Atualize o aplicativo.' };
+  if (typeof b.version !== 'number' || !Number.isInteger(b.version) || b.version < 1 || b.version > BACKUP_VERSION) return { ok: false, error: 'Versão de backup não suportada. Atualize o aplicativo.' };
   if (typeof b.exportedAt !== 'string' || Number.isNaN(Date.parse(b.exportedAt))) return { ok: false, error: 'Backup incompleto: data de exportação ausente.' };
   const dataError = checkSections(b.data, 'data');
   if (dataError) return { ok: false, error: dataError };
   const deleted = b.deleted;
   const deletedError = checkSections(deleted, 'deleted');
   if (deletedError) return { ok: false, error: deletedError };
+  const integrityError = checkIntegrity(b.data as Sections, deleted as Sections);
+  if (integrityError) return { ok: false, error: integrityError };
   const counts = Object.fromEntries(TABLES.map((t) => [t, b.data![t].length])) as Record<TableName, number>;
   return { ok: true, backup: { format: BACKUP_FORMAT, version: b.version, exportedAt: b.exportedAt, data: b.data as Sections, deleted: deleted as Sections }, counts };
+}
+
+/** Coerência entre seções: nada ativo e excluído ao mesmo tempo, sem compras sem cartão, uma só configuração. */
+function checkIntegrity(data: Sections, deleted: Sections): string | null {
+  for (const t of TABLES) {
+    const del = new Set(deleted[t].map((r) => r.id));
+    if (data[t].some((r) => del.has(r.id))) return `Registro de "${t}" aparece como ativo e excluído ao mesmo tempo.`;
+  }
+  if (data.settings.length > 1 || data.settings.some((r) => r.id !== SETTINGS_ID)) return 'Configurações duplicadas ou inválidas.';
+  const cards = new Set(data.cards.map((r) => r.id));
+  for (const t of ['transactions', 'recurrences'] as const) {
+    for (const r of data[t]) {
+      if (r.method === 'card' && r.kind === 'expense' && !cards.has(r.cardId as string)) return `Há lançamento no cartão sem o cartão correspondente em "${t}".`;
+    }
+  }
+  return null;
 }
 
 /** Mudanças para que os dados fiquem exatamente iguais ao backup (sincronizadas como edições normais). */
@@ -92,9 +113,24 @@ export function restoreChanges(backup: BackupFile, current: LocalRecord[]): Chan
       changes.push({ table: t, record: rec as never, deleted: true });
     }
   }
+  const recs = new Map((backup.data.recurrences as unknown as Recurrence[]).map((r) => [r.id, r]));
   for (const r of current) {
-    if (r.deleted || keep.has(r.key)) continue;
+    if (keep.has(r.key)) continue;
+    if (r.deleted) {
+      // Ocorrência de recorrência excluída depois do backup: no backup ela ainda existia (virtual).
+      const occ = r.table === 'transactions' ? restoredOccurrence(r.data, recs) : null;
+      if (occ) changes.push({ table: 'transactions', record: occ as never });
+      continue;
+    }
     changes.push({ table: r.table, record: r.data as never, deleted: true });
   }
   return changes;
+}
+
+function restoredOccurrence(data: Record<string, unknown>, recs: Map<string, Recurrence>) {
+  const rec = recs.get(data.recurrenceId as string);
+  const m = data.occurrenceMonth as string | null;
+  if (!rec || !m || m < rec.startMonth || (rec.endMonth && m > rec.endMonth)) return null;
+  if (occurrenceId(rec.id, m) !== data.id) return null;
+  return stripVirtual(virtualOccurrence(rec, m));
 }

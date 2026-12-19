@@ -53,8 +53,5 @@ export function stableId(key: string): string {
 }
 
 export const occurrenceId = (recurrenceId: string, month: string) => stableId(`occ:${recurrenceId}:${month}`);
-/** Um pagamento de fatura por cartão + mês da fatura + data do pagamento (sem data: formato antigo, um por fatura). */
-export const invoicePaymentId = (cardId: string, month: string, date?: string) =>
-  stableId(date ? `inv:${cardId}:${month}:${date}` : `inv:${cardId}:${month}`);
 
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

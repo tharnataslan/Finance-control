@@ -73,6 +73,14 @@ try {
   await B.waitForSelector('text=Mercado', { timeout: 15000 });
   ok('Celular B recebe a despesa criada no celular A', true);
 
+  // Receita nova não nasce como recebida
+  await A.click('button[aria-label="Novo lançamento"]');
+  await A.click('button[role="radio"]:has-text("Receita")');
+  const aReceber = await A.getAttribute('button[role="radio"]:has-text("A receber")', 'aria-checked');
+  await shot(A, '19-receita-a-receber');
+  ok('Receita nova começa como "A receber" (só entra no saldo após confirmação)', aReceber === 'true');
+  await A.click('button[aria-label="Fechar"]');
+
   // Offline
   await ctxA.setOffline(true);
   await A.evaluate(() => { window.__offline = true; window.dispatchEvent(new Event('offline')); });

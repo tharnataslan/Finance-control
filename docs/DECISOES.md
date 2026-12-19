@@ -49,3 +49,25 @@ e sustentável.
     sobrescrita; o backup inclui a seção `deleted` (lápides), para que ocorrências recorrentes
     excluídas não reapareçam ao restaurar; arquivos sem alguma seção obrigatória ou sem data de
     exportação são recusados.
+25. **Segunda auditoria (dez/2026)**: saldo atual só com movimentos até hoje (os de data futura vão
+    para a projeção); pagamentos de fatura com id aleatório e soma das diferenças quando os dois
+    celulares somam no mesmo registro; nova série de recorrência com id determinístico; conflito
+    mostra a última edição local; paginação do servidor recomeça pelo `updated_at` da última linha;
+    backup recusa versão inválida, registro ativo e excluído ao mesmo tempo, compra sem cartão e
+    configuração duplicada; restaurar um backup recria ocorrência excluída depois dele.
+    Mantido de propósito: mudar o fechamento/vencimento de um cartão recalcula em qual fatura cada
+    compra cai (o formulário avisa). Congelar faturas pagas exigiria guardar a fatura em cada compra
+    (nova coluna no banco).
+26. **Terceira rodada (dez/2026)** — substitui a ressalva acima:
+    - compras ganham `firstInvoiceMonth` (coluna `first_invoice_month`), fixada ao pagar a fatura:
+      faturas pagas não mudam quando o ciclo do cartão muda;
+    - recorrências ganham `splitFrom` (coluna `split_from`): a série criada por "este e os
+      próximos" só vale se a anterior terminar no mês anterior a ela;
+    - as duas colunas são opcionais (registros antigos continuam válidos) e o app só as envia quando
+      têm valor; o `schema.sql` as acrescenta com `add column if not exists`;
+    - pagamentos de fatura voltaram a ser registros independentes (sem soma de diferenças na
+      sincronização, que contava duas vezes após uma resposta perdida); excedente vira crédito;
+    - paginação do servidor relê o grupo de mesmo `updated_at` se detectar deslocamento;
+    - receita nova começa "a receber"; data futura nunca nasce paga/recebida;
+    - resgate acima do investido é bloqueado no formulário e, se existir, descontado do patrimônio
+      líquido com aviso (não é apagado nem recusado na restauração, para não perder dados antigos).

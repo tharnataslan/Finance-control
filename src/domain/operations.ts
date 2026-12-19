@@ -2,8 +2,8 @@
  * Operações de alteração. Cada função é pura: recebe o estado e devolve a lista de mudanças
  * (registros a gravar ou excluir). A camada de dados aplica as mudanças de uma vez.
  */
-import { addMonths, dateInMonth, monthOf, type ISODate, type MonthKey } from '../lib/dates';
-import { invoicePaymentId, newId, occurrenceId } from './ids';
+import { addMonths, dateInMonth, monthOf, todayISO, type ISODate, type MonthKey } from '../lib/dates';
+import { newId, occurrenceId, stableId } from './ids';
 import type { EffectiveTx, Invoice } from './ledger';
 import type { Cents, FinanceState, Recurrence, RecordMap, TableName, Transaction } from './types';
 
@@ -45,7 +45,9 @@ export interface NewEntryInput {
  * já foi pago/recebido, grava essa ocorrência como confirmada. Ocorrências futuras ficam
  * pendentes automaticamente (geradas de forma determinística, sem duplicar).
  */
-export function createEntry(input: NewEntryInput): Change[] {
+export function createEntry(entry: NewEntryInput, today: ISODate = todayISO()): Change[] {
+  // Lançamento com data futura nunca nasce pago/recebido: fica previsto até a confirmação.
+  const input: NewEntryInput = entry.date > today ? { ...entry, status: 'pending' } : entry;
   const isCard = input.kind === 'expense' && input.method === 'card';
   if (input.recurring) {
     const rec: Recurrence = {
@@ -128,6 +130,8 @@ type EditablePatch = Partial<Pick<Transaction, 'description' | 'amountCents' | '
 /** Edita um lançamento. Para ocorrência de recorrência: somente esta ou esta e as próximas. */
 export function editTx(state: FinanceState, tx: EffectiveTx, patch: EditablePatch, scope: Scope = 'one'): Change[] {
   const updated: Transaction = { ...stripVirtual(tx), ...patch };
+  // Mudou a data ou o cartão: a fatura volta a ser calculada pela nova data.
+  if (updated.firstInvoiceMonth && (updated.date !== tx.date || updated.cardId !== tx.cardId || updated.method !== tx.method)) updated.firstInvoiceMonth = null;
   if (!tx.recurrenceId || scope === 'one') return [put('transactions', updated)];
 
   const rec = state.recurrences.find((r) => r.id === tx.recurrenceId);
@@ -158,7 +162,8 @@ export function editTx(state: FinanceState, tx: EffectiveTx, patch: EditablePatc
   }
 
   // Divide: a recorrência antiga termina no mês anterior; uma nova começa neste mês.
-  const next: Recurrence = { ...rec, ...recPatch, id: newId(), createdAt: now(), startMonth: m };
+  // Id determinístico: a mesma edição feita nos dois celulares gera uma única nova série.
+  const next: Recurrence = { ...rec, ...recPatch, id: stableId(`split:${rec.id}:${m}`), createdAt: now(), startMonth: m, endMonth: rec.endMonth, splitFrom: rec.id };
   changes.push(put('recurrences', { ...rec, endMonth: addMonths(m, -1) }));
   changes.push(put('recurrences', next));
   for (const t of futureMaterialized) {
@@ -169,7 +174,7 @@ export function editTx(state: FinanceState, tx: EffectiveTx, patch: EditablePatc
       changes.push(remove('transactions', t));
     }
   }
-  if (tx.virtual || tx.status !== 'paid') {
+  if (updated.status !== 'paid') {
     if (!tx.virtual) changes.push(remove('transactions', stripVirtual(tx)));
     // a ocorrência deste mês passa a vir da nova recorrência (virtual), já com os novos dados.
   } else {
@@ -186,6 +191,8 @@ function patchFromRec(p: Partial<Recurrence>, t: Transaction): Partial<Transacti
     categoryId: p.categoryId !== undefined ? p.categoryId : t.categoryId,
     notes: p.notes ?? t.notes,
     date: p.day ? dateInMonth(t.date.slice(0, 7), p.day) : t.date,
+    method: p.method ?? t.method,
+    cardId: p.method !== undefined ? (p.cardId ?? null) : t.cardId,
   };
 }
 
@@ -229,16 +236,29 @@ export function endInstallmentsFrom(tx: EffectiveTx, installment: number): Chang
 }
 
 /**
- * Pagamento de fatura: um registro por fatura e data (id determinístico por cartão+mês+data), para que
- * pagamentos parciais em datas diferentes saiam do saldo cada um na sua data. Dois pagamentos no mesmo
- * dia somam no mesmo registro. Reduz o saldo disponível, mas NÃO é despesa (as despesas são as parcelas).
+ * Pagamento de fatura. Cada pagamento é um registro próprio (id aleatório) que sai do saldo na
+ * própria data; pagamentos feitos nos dois celulares nunca se sobrepõem. Só soma num registro
+ * existente do mesmo dia se ele foi criado neste aparelho e ainda não chegou ao servidor (ninguém
+ * mais o alterou); num estado sem informação de sincronização (um único aparelho), soma no do dia. Não aceita valor acima do que falta pagar. As compras da fatura ficam fixadas
+ * nela, para que mudar o ciclo do cartão não altere faturas já pagas.
+ * Reduz o saldo disponível, mas NÃO é despesa (as despesas são as parcelas).
  */
 export function payInvoice(state: FinanceState, inv: Invoice, amountCents: Cents, date: ISODate): Change[] {
-  const id = invoicePaymentId(inv.cardId, inv.month, date);
-  const existing = state.invoicePayments.find((p) => p.id === id);
+  if (!Number.isSafeInteger(amountCents) || amountCents <= 0) throw new Error('Informe um valor maior que zero.');
+  if (amountCents > inv.openCents) throw new Error('O valor é maior que o saldo em aberto da fatura.');
+  const existing = state.invoicePayments.find(
+    (p) => p.cardId === inv.cardId && p.invoiceMonth === inv.month && p.date === date && (!state.unsyncedIds || state.unsyncedIds.has(p.id)),
+  );
+  const pins: Change[] = [];
+  for (const item of inv.items) {
+    const t = item.purchase;
+    const first = addMonths(item.invoiceMonth, -(item.installment - 1));
+    if (t.firstInvoiceMonth !== first) pins.push(put('transactions', { ...stripVirtual(t), firstInvoiceMonth: first }));
+  }
   return [
+    ...dedupe(pins),
     put('invoice_payments', {
-      id,
+      id: existing?.id ?? newId(),
       createdAt: existing?.createdAt ?? now(),
       cardId: inv.cardId,
       invoiceMonth: inv.month,

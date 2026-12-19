@@ -113,9 +113,10 @@ export class SyncEngine {
   /** Grava alterações locais de forma atômica (registros + fila). */
   async apply(changes: LocalChange[]): Promise<void> {
     if (!changes.length) return;
-    const tx = this.db.transaction(['records', 'outbox'], 'readwrite');
+    const tx = this.db.transaction(['records', 'outbox', 'conflicts'], 'readwrite');
     const records = tx.objectStore('records');
     const outbox = tx.objectStore('outbox');
+    const conflicts = tx.objectStore('conflicts');
     for (const c of changes) {
       const key = keyOf(c.table, c.record.id);
       const existing = await records.get(key);
@@ -129,6 +130,11 @@ export class SyncEngine {
       } else {
         const opIds = entry.attempted ? [...entry.opIds, newId()] : entry.opIds;
         await outbox.put({ ...entry, opIds, rev: entry.rev + 1, attempted: false });
+        if (entry.blocked) {
+          // O conflito exibido passa a mostrar a versão local mais recente.
+          const c = await conflicts.get(key);
+          if (c) await conflicts.put({ ...c, local: rec.data, localDeleted: rec.deleted });
+        }
       }
     }
     await tx.done;
@@ -320,11 +326,19 @@ export class SyncEngine {
    * 'theirs': descarta a alteração deste aparelho e adota a versão do servidor.
    */
   async resolve(key: string, choice: 'mine' | 'theirs'): Promise<void> {
-    const c = await this.db.get('conflicts', key);
-    const rec = await this.db.get('records', key);
-    const entry = await this.db.get('outbox', key);
-    if (!c || !rec) return;
+    // Verificação rápida, fora da transação, de que ainda há o que resolver.
+    const [c0, rec0] = [await this.db.get('conflicts', key), await this.db.get('records', key), await this.db.get('outbox', key)];
+    if (!c0 || !rec0) return;
+    // Lê de novo dentro da transação: uma edição feita depois da leitura acima não pode ser
+    // sobrescrita pela versão antiga.
     const tx = this.db.transaction(['records', 'outbox', 'conflicts'], 'readwrite');
+    const c = await tx.objectStore('conflicts').get(key);
+    const rec = await tx.objectStore('records').get(key);
+    const entry = await tx.objectStore('outbox').get(key);
+    if (!c || !rec) {
+      await tx.done;
+      return;
+    }
     if (choice === 'theirs' || c.reason === 'rejected') {
       if (c.reason === 'rejected' && rec.serverVersion === 0) {
         await tx.objectStore('records').delete(key);

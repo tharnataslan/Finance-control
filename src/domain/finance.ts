@@ -35,8 +35,8 @@ export function cashFlows(ledger: Ledger): CashFlow[] {
     else if (t.kind === 'adjustment') flows.push({ date: t.date, amountCents: t.amountCents, type: 'adjustment' });
     else if (t.kind === 'expense' && t.method === 'cash') flows.push({ date: t.date, amountCents: -t.amountCents, type: 'expense' });
   }
+  // Pagamentos continuam no histórico mesmo se o cartão for excluído depois (o dinheiro saiu).
   for (const p of ledger.state.invoicePayments) {
-    if (!ledger.cardsById.has(p.cardId)) continue;
     flows.push({ date: p.date, amountCents: -p.amountCents, type: 'invoice' });
   }
   for (const i of ledger.state.investments) {
@@ -51,9 +51,13 @@ export function initialBalance(ledger: Ledger): Cents {
   return ledger.state.settings?.initialBalanceCents ?? 0;
 }
 
-/** Saldo disponível atual = saldo inicial + todos os movimentos confirmados. */
+/**
+ * Saldo disponível atual = saldo inicial + movimentos confirmados com data até hoje.
+ * Um movimento marcado como pago/recebido com data futura só entra no saldo nessa data
+ * (até lá, aparece na projeção do mês dele).
+ */
 export function currentBalance(ledger: Ledger): Cents {
-  return cashFlows(ledger).reduce((s, f) => s + f.amountCents, initialBalance(ledger));
+  return balanceAt(ledger, ledger.today);
 }
 
 /** Saldo disponível realizado ao final do dia `date`. */
@@ -175,6 +179,13 @@ export function projection(ledger: Ledger, months = 12): ProjectionMonth[] {
     else if (t.kind === 'expense' && t.method === 'cash') add(outflow, m, t.amountCents);
     else if (t.kind === 'adjustment') add(t.amountCents >= 0 ? inflow : outflow, m, Math.abs(t.amountCents));
   }
+  // Movimentos já confirmados, mas com data futura: ainda não estão no saldo atual.
+  for (const f of cashFlows(ledger)) {
+    if (f.date <= ledger.today) continue;
+    const m = monthOf(f.date);
+    if (m > last) continue;
+    add(f.amountCents >= 0 ? inflow : outflow, m, Math.abs(f.amountCents));
+  }
   for (const inv of ledger.invoices.values()) {
     if (inv.openCents <= 0) continue;
     const m = bucket(inv.month);
@@ -269,10 +280,16 @@ export function cardSummary(ledger: Ledger, card: Card): CardSummary {
   const currentMonth = invoiceMonthFor(ledger.today, card);
   const current = getInvoice(ledger, card.id, currentMonth);
   const nextDue = invoices.find((i) => i.openCents > 0) ?? null;
-  const committedCents = invoices.reduce((s, i) => s + i.openCents, 0);
+  // Limite comprometido: só o que já foi efetivamente comprado. Ocorrências futuras de
+  // recorrências no cartão (ex.: assinaturas ainda não cobradas) não ocupam o limite.
+  const committedCents = invoices.reduce((s, i) => {
+    const notYet = i.items.reduce((n, it) => (it.purchase.virtual && it.purchase.date > ledger.today ? n + it.amountCents : n), 0);
+    return s + Math.max(0, i.totalCents - notYet - i.paidCents);
+  }, 0);
   const byPurchase = new Map<string, { purchase: EffectiveTx; remaining: number; remainingCents: Cents; lastMonth: MonthKey }>();
   for (const inv of invoices) {
-    if (inv.month < currentMonth || inv.status === 'paid') continue;
+    // Inclui faturas vencidas ainda não quitadas: as parcelas delas continuam devidas.
+    if (inv.status === 'paid' || (inv.month < currentMonth && inv.openCents <= 0)) continue;
     for (const item of inv.items) {
       if (item.installments < 2) continue;
       const e = byPurchase.get(item.purchase.id) ?? { purchase: item.purchase, remaining: 0, remainingCents: 0, lastMonth: item.invoiceMonth };
@@ -330,14 +347,27 @@ function sortInvestments(list: Investment[]) {
  * total naquele dia; aporte soma; resgate subtrai.
  */
 export function investedAt(ledger: Ledger, date?: ISODate): Cents {
+  return investmentTrack(ledger, date).invested;
+}
+
+/**
+ * Investido (nunca negativo) e a parte de resgates maior que o patrimônio registrado.
+ * Esse excedente não é apagado (o dinheiro entrou no saldo), mas também não cria patrimônio:
+ * é descontado do patrimônio líquido e gera um aviso.
+ */
+export function investmentTrack(ledger: Ledger, date?: ISODate): { invested: Cents; uncovered: Cents } {
   let v = 0;
+  let uncovered = 0;
   for (const i of sortInvestments(ledger.state.investments)) {
     if (date && i.date > date) break;
     if (i.type === 'valuation') v = i.amountCents;
     else if (i.type === 'contribution') v += i.amountCents;
-    else v -= i.amountCents;
+    else {
+      uncovered += Math.max(0, i.amountCents - v);
+      v = Math.max(0, v - i.amountCents);
+    }
   }
-  return v;
+  return { invested: v, uncovered };
 }
 
 /** Obrigações financeiras: tudo que falta pagar nos cartões (faturas abertas + parcelas futuras). */
@@ -351,15 +381,15 @@ export interface WealthSummary {
   balance: Cents;
   invested: Cents;
   obligations: Cents;
-  /** Patrimônio líquido = saldo disponível + investido − obrigações. */
+  /** Patrimônio líquido = saldo disponível + investido − obrigações − resgates sem patrimônio registrado. */
   netWorth: Cents;
 }
 
 export function wealthSummary(ledger: Ledger): WealthSummary {
   const balance = currentBalance(ledger);
-  const invested = investedAt(ledger);
+  const { invested, uncovered } = investmentTrack(ledger, ledger.today);
   const obl = obligations(ledger);
-  return { balance, invested, obligations: obl, netWorth: balance + invested - obl };
+  return { balance, invested, obligations: obl, netWorth: balance + invested - obl - uncovered };
 }
 
 export function wealthEvolution(ledger: Ledger, months: MonthKey[]): { month: MonthKey; invested: Cents; balance: Cents }[] {
@@ -443,7 +473,9 @@ export type AlertType =
   | 'income_pending'
   | 'budget_exceeded'
   | 'budget_warning'
-  | 'negative_forecast';
+  | 'negative_forecast'
+  | 'card_credit'
+  | 'withdrawal_uncovered';
 
 export interface Alert {
   type: AlertType;
@@ -488,6 +520,12 @@ export function alerts(ledger: Ledger): Alert[] {
     else if (line.state === 'warning')
       out.push({ type: 'budget_warning', priority: 5, title: 'Orçamento perto do limite', detail: `${cat(line.categoryId)} · ${line.pct?.toLocaleString('pt-BR')}% usado`, categoryId: line.categoryId, month: ledger.currentMonth });
   }
+  for (const [cardId, cents] of ledger.cardCredit) {
+    const name = ledger.cardsById.get(cardId)?.name ?? 'Cartão';
+    out.push({ type: 'card_credit', priority: 3, title: 'Fatura paga a mais', detail: `${name}: o excedente fica como crédito nas próximas faturas`, amountCents: cents });
+  }
+  const { uncovered } = investmentTrack(ledger, today);
+  if (uncovered > 0) out.push({ type: 'withdrawal_uncovered', priority: 3, title: 'Resgate maior que o patrimônio registrado', detail: 'Confira os lançamentos de patrimônio', amountCents: uncovered });
   const neg = projection(ledger, 12).find((p) => p.closing < 0);
   if (neg) out.push({ type: 'negative_forecast', priority: 2, title: 'Previsão de saldo negativo', detail: neg.month, amountCents: neg.closing, month: neg.month });
   return out.sort((a, b2) => a.priority - b2.priority || (a.date ?? '').localeCompare(b2.date ?? ''));

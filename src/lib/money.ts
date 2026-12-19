@@ -61,9 +61,14 @@ export function parseBRL(input: string): ParseResult {
   let fracPart = '';
   const lastComma = s.lastIndexOf(',');
   const lastDot = s.lastIndexOf('.');
+  const thousands = /^\d{1,3}(\.\d{3})+$/; // "1.234" ou "1.234.567"
   if (lastComma >= 0) {
-    // Vírgula é o separador decimal; pontos são milhar.
-    intPart = s.slice(0, lastComma).replace(/\./g, '');
+    // Vírgula é o separador decimal; pontos são milhar (em grupos de 3 dígitos).
+    intPart = s.slice(0, lastComma);
+    if (intPart.includes('.')) {
+      if (!thousands.test(intPart)) return { ok: false, error: 'Valor inválido. Use o formato 1.234,56.' };
+      intPart = intPart.replace(/\./g, '');
+    }
     fracPart = s.slice(lastComma + 1);
   } else if (lastDot >= 0) {
     const after = s.slice(lastDot + 1);
@@ -73,6 +78,7 @@ export function parseBRL(input: string): ParseResult {
       fracPart = after;
     } else {
       // "1.234" ou "1.234.567": pontos de milhar.
+      if (!thousands.test(s)) return { ok: false, error: 'Valor inválido. Use o formato 1.234,56.' };
       intPart = s.replace(/\./g, '');
     }
   } else {

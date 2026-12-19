@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { ArrowDownToLine, ArrowUpFromLine, CreditCard, Plus, Receipt } from 'lucide-react';
 import { dateInMonth, monthOf, todayISO } from '../lib/dates';
 import { cardSummary } from '../domain/finance';
-import { virtualOccurrence, type EffectiveTx } from '../domain/ledger';
+import { splitIsCurrent, virtualOccurrence, type EffectiveTx } from '../domain/ledger';
 import { editTx, endRecurrence } from '../domain/operations';
 import type { Recurrence } from '../domain/types';
 import { useStore } from '../app/store';
@@ -55,8 +55,7 @@ function History() {
       for (const p of state.invoicePayments) {
         if (monthOf(p.date) !== month) continue;
         const card = ledger.cardsById.get(p.cardId);
-        if (!card) continue;
-        out.push({ type: 'invoice', date: p.date, key: p.id, cardId: p.cardId, month: p.invoiceMonth, amount: p.amountCents, label: `Pagamento da fatura ${card.name}` });
+        out.push({ type: 'invoice', date: p.date, key: p.id, cardId: p.cardId, month: p.invoiceMonth, amount: p.amountCents, label: card ? `Pagamento da fatura ${card.name}` : 'Pagamento de fatura (cartão excluído)' });
       }
       for (const i of state.investments) {
         if (monthOf(i.date) !== month || i.type === 'valuation') continue;
@@ -137,7 +136,8 @@ function Recurrences() {
   const { ledger, state } = useStore();
   const [editing, setEditing] = useState<Recurrence | null>(null);
   const cur = ledger.currentMonth;
-  const active = state.recurrences.filter((r) => !r.endMonth || r.endMonth >= cur);
+  const byId = new Map(state.recurrences.map((r) => [r.id, r]));
+  const active = state.recurrences.filter((r) => (!r.endMonth || r.endMonth >= cur) && splitIsCurrent(r, byId));
   const groups: [string, Recurrence[]][] = [
     ['Receitas', active.filter((r) => r.kind === 'income')],
     ['Despesas', active.filter((r) => r.kind === 'expense')],

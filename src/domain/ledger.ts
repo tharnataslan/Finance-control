@@ -44,6 +44,8 @@ export interface Ledger {
   invoices: Map<string, Invoice>;
   cardsById: Map<string, Card>;
   categoriesById: Map<string, Category>;
+  /** Pagamentos acima do total das faturas, por cartão, ainda sem fatura seguinte para abater. */
+  cardCredit: Map<string, Cents>;
 }
 
 export const invoiceKey = (cardId: string, month: MonthKey) => `${cardId}|${month}`;
@@ -86,6 +88,18 @@ export function virtualOccurrence(rec: Recurrence, m: MonthKey): EffectiveTx {
   };
 }
 
+/**
+ * Uma série criada por "este e os próximos" só vale enquanto a série anterior termina no mês
+ * imediatamente antes dela. Se os dois celulares dividiram a mesma série em meses diferentes, a
+ * série anterior fica em conflito e só a divisão que prevaleceu gera lançamentos.
+ */
+export function splitIsCurrent(rec: Recurrence, recsById: Map<string, Recurrence>, depth = 0): boolean {
+  if (!rec.splitFrom) return true;
+  const parent = recsById.get(rec.splitFrom);
+  if (!parent || depth > 50) return false;
+  return parent.endMonth === addMonths(rec.startMonth, -1) && splitIsCurrent(parent, recsById, depth + 1);
+}
+
 export function isCardPurchase(t: Transaction): boolean {
   return t.kind === 'expense' && t.method === 'card' && !!t.cardId;
 }
@@ -94,7 +108,7 @@ export function isCardPurchase(t: Transaction): boolean {
 export function purchaseInstallments(t: EffectiveTx, card: Card): CardItem[] {
   const n = Math.max(1, t.installments);
   const amounts = splitInstallments(t.amountCents, n);
-  const first = invoiceMonthFor(t.date, card);
+  const first = t.firstInvoiceMonth ?? invoiceMonthFor(t.date, card);
   const items: CardItem[] = [];
   for (let i = 1; i <= n; i++) {
     if (i <= t.paidInstallments) continue;
@@ -119,8 +133,10 @@ export function buildLedger(state: FinanceState, now = new Date()): Ledger {
   const categoriesById = new Map(state.categories.map((c) => [c.id, c]));
 
   const txs: EffectiveTx[] = state.transactions.map((t) => ({ ...t, virtual: false }));
+  const recsById = new Map(state.recurrences.map((r) => [r.id, r]));
   for (const rec of state.recurrences) {
     if (rec.kind === 'expense' && rec.method === 'card' && (!rec.cardId || !cardsById.has(rec.cardId))) continue;
+    if (!splitIsCurrent(rec, recsById)) continue;
     txs.push(...expandRecurrence(rec, rec.startMonth, horizon, state));
   }
   txs.sort((a, b) => (a.date === b.date ? a.createdAt.localeCompare(b.createdAt) : a.date.localeCompare(b.date)));
@@ -163,12 +179,20 @@ export function buildLedger(state: FinanceState, now = new Date()): Ledger {
     if (!cardsById.has(p.cardId)) continue;
     ensure(p.cardId, p.invoiceMonth).paidCents += p.amountCents;
   }
-  for (const inv of invoices.values()) {
+  // Pagamento acima do total (ex.: os dois celulares pagaram ao mesmo tempo) não some: o excedente
+  // vira crédito e abate as faturas seguintes do mesmo cartão, como no banco.
+  const cardCredit = new Map<string, Cents>();
+  const ordered = [...invoices.values()].sort((a, b) => a.cardId.localeCompare(b.cardId) || a.month.localeCompare(b.month));
+  for (const inv of ordered) {
+    const available = inv.paidCents + (cardCredit.get(inv.cardId) ?? 0);
+    inv.paidCents = Math.min(available, Math.max(0, inv.totalCents));
+    cardCredit.set(inv.cardId, available - inv.paidCents);
     inv.openCents = Math.max(0, inv.totalCents - inv.paidCents);
     inv.status = invoiceStatus(inv, today);
   }
+  for (const [id, v] of cardCredit) if (v <= 0) cardCredit.delete(id);
 
-  return { today, currentMonth: cur, horizon, state, txs, cardItems, invoices, cardsById, categoriesById };
+  return { today, currentMonth: cur, horizon, state, txs, cardItems, invoices, cardsById, categoriesById, cardCredit };
 }
 
 export function invoiceStatus(inv: Pick<Invoice, 'totalCents' | 'paidCents' | 'closingDate' | 'dueDate'>, today: ISODate): InvoiceStatus {

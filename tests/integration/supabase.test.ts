@@ -137,4 +137,15 @@ describe('banco Supabase (schema.sql + RLS) com o app real', () => {
     expect(psql(`select count(*) from pg_tables where schemaname='public' and rowsecurity`)).toBe('8');
     expect(psql(`select count(*) from pg_publication_tables where pubname='supabase_realtime'`)).toBe('8');
   });
+
+  it('colunas acrescentadas em dez/2026 gravam, voltam e registros antigos continuam válidos', async () => {
+    const remote = new SupabaseRemote(client(jwt(A)));
+    const pinned = rec({ method: 'card', cardId: crypto.randomUUID(), firstInvoiceMonth: '2026-12' });
+    const legacy = rec();
+    expect(await remote.insert('transactions', { id: pinned.id as string, deleted: false, opId: crypto.randomUUID(), data: pinned })).toBe('ok');
+    expect(await remote.insert('transactions', { id: legacy.id as string, deleted: false, opId: crypto.randomUUID(), data: legacy })).toBe('ok');
+    expect((await remote.get('transactions', pinned.id as string))!.data.firstInvoiceMonth).toBe('2026-12');
+    expect((await remote.get('transactions', legacy.id as string))!.data).toEqual(legacy);
+    expect(psql('select count(*) from information_schema.columns where table_name = \'recurrences\' and column_name = \'split_from\'')).toBe('1');
+  });
 });
