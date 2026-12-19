@@ -45,7 +45,13 @@ export function sameData(a: Data | null, b: Data | null): boolean {
 type MergeResult = { ok: true; data: Data; deleted: boolean } | { ok: false; conflict: Omit<Conflict, 'key' | 'table' | 'id' | 'at'> };
 
 /** Mesclagem de 3 vias: base (última versão conhecida do servidor), local e remota. */
-export function merge3(base: Data | null, baseDeleted: boolean, local: Data, localDeleted: boolean, remote: ServerRow): MergeResult {
+/**
+ * Campos que acumulam valores (ex.: total pago num pagamento de fatura): quando os dois lados
+ * mudaram, as duas diferenças são somadas em vez de uma substituir a outra.
+ */
+export const ADDITIVE_FIELDS: Partial<Record<TableName, string[]>> = { invoice_payments: ['amountCents'] };
+
+export function merge3(base: Data | null, baseDeleted: boolean, local: Data, localDeleted: boolean, remote: ServerRow, additive: string[] = []): MergeResult {
   const remoteData = remote.data;
   const conflictBase = { local, localDeleted, remote: remoteData, remoteDeleted: remote.deleted, remoteVersion: remote.version };
   if (remote.deleted && localDeleted) return { ok: true, data: remoteData, deleted: true };
@@ -65,8 +71,12 @@ export function merge3(base: Data | null, baseDeleted: boolean, local: Data, loc
   const fields: string[] = [];
   for (const k of keys) {
     const l = local[k], r = remoteData[k];
-    if (sameValue(l, r)) continue;
     const b = base ? base[k] : undefined;
+    if (additive.includes(k) && typeof l === 'number' && typeof r === 'number' && typeof b === 'number' && l !== b && r !== b) {
+      merged[k] = r + (l - b); // os dois aparelhos somaram valores: mantém as duas somas
+      continue;
+    }
+    if (sameValue(l, r)) continue;
     if (base && sameValue(l, b)) continue; // só o remoto mudou
     if (base && sameValue(r, b)) {
       merged[k] = l; // só o local mudou
@@ -113,9 +123,10 @@ export class SyncEngine {
   /** Grava alterações locais de forma atômica (registros + fila). */
   async apply(changes: LocalChange[]): Promise<void> {
     if (!changes.length) return;
-    const tx = this.db.transaction(['records', 'outbox'], 'readwrite');
+    const tx = this.db.transaction(['records', 'outbox', 'conflicts'], 'readwrite');
     const records = tx.objectStore('records');
     const outbox = tx.objectStore('outbox');
+    const conflicts = tx.objectStore('conflicts');
     for (const c of changes) {
       const key = keyOf(c.table, c.record.id);
       const existing = await records.get(key);
@@ -129,6 +140,11 @@ export class SyncEngine {
       } else {
         const opIds = entry.attempted ? [...entry.opIds, newId()] : entry.opIds;
         await outbox.put({ ...entry, opIds, rev: entry.rev + 1, attempted: false });
+        if (entry.blocked) {
+          // O conflito exibido passa a mostrar a versão local mais recente.
+          const c = await conflicts.get(key);
+          if (c) await conflicts.put({ ...c, local: rec.data, localDeleted: rec.deleted });
+        }
       }
     }
     await tx.done;
@@ -229,7 +245,7 @@ export class SyncEngine {
         }
         continue;
       }
-      const m = merge3(sentRec.serverData, sentRec.serverDeleted, sentRec.data, sentRec.deleted, server);
+      const m = merge3(sentRec.serverData, sentRec.serverDeleted, sentRec.data, sentRec.deleted, server, ADDITIVE_FIELDS[sentRec.table]);
       if (!m.ok) {
         // Se houve edição local enquanto consultávamos o servidor, refaz a análise com ela.
         if (!(await this.unchanged(key, sentRec))) continue;
@@ -320,11 +336,19 @@ export class SyncEngine {
    * 'theirs': descarta a alteração deste aparelho e adota a versão do servidor.
    */
   async resolve(key: string, choice: 'mine' | 'theirs'): Promise<void> {
-    const c = await this.db.get('conflicts', key);
-    const rec = await this.db.get('records', key);
-    const entry = await this.db.get('outbox', key);
-    if (!c || !rec) return;
+    // Verificação rápida, fora da transação, de que ainda há o que resolver.
+    const [c0, rec0] = [await this.db.get('conflicts', key), await this.db.get('records', key), await this.db.get('outbox', key)];
+    if (!c0 || !rec0) return;
+    // Lê de novo dentro da transação: uma edição feita depois da leitura acima não pode ser
+    // sobrescrita pela versão antiga.
     const tx = this.db.transaction(['records', 'outbox', 'conflicts'], 'readwrite');
+    const c = await tx.objectStore('conflicts').get(key);
+    const rec = await tx.objectStore('records').get(key);
+    const entry = await tx.objectStore('outbox').get(key);
+    if (!c || !rec) {
+      await tx.done;
+      return;
+    }
     if (choice === 'theirs' || c.reason === 'rejected') {
       if (c.reason === 'rejected' && rec.serverVersion === 0) {
         await tx.objectStore('records').delete(key);

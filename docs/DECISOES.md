@@ -49,3 +49,12 @@ e sustentável.
     sobrescrita; o backup inclui a seção `deleted` (lápides), para que ocorrências recorrentes
     excluídas não reapareçam ao restaurar; arquivos sem alguma seção obrigatória ou sem data de
     exportação são recusados.
+25. **Segunda auditoria (dez/2026)**: saldo atual só com movimentos até hoje (os de data futura vão
+    para a projeção); pagamentos de fatura com id aleatório e soma das diferenças quando os dois
+    celulares somam no mesmo registro; nova série de recorrência com id determinístico; conflito
+    mostra a última edição local; paginação do servidor recomeça pelo `updated_at` da última linha;
+    backup recusa versão inválida, registro ativo e excluído ao mesmo tempo, compra sem cartão e
+    configuração duplicada; restaurar um backup recria ocorrência excluída depois dele.
+    Mantido de propósito: mudar o fechamento/vencimento de um cartão recalcula em qual fatura cada
+    compra cai (o formulário avisa). Congelar faturas pagas exigiria guardar a fatura em cada compra
+    (nova coluna no banco).

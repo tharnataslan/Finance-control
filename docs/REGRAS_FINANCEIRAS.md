@@ -40,7 +40,8 @@ saldo disponível = saldo inicial
                  ± ajustes de saldo
 ```
 
-- Saldo atual: considera todos os itens confirmados.
+- Saldo atual: considera os itens confirmados com data até hoje. Um item marcado como pago ou
+  recebido com data futura só entra no saldo nessa data; até lá, aparece na projeção do mês dele.
 - Saldo ao fim de um mês: considera os confirmados com data até o último dia do mês.
 - Saldo inicial do mês = saldo ao fim do mês anterior. Não existe fechamento manual: o saldo é
   transportado automaticamente, e alterar um mês passado recalcula todos os seguintes.
@@ -91,13 +92,16 @@ saldo realizado no fim do mês.
 - **Total da fatura** = soma das parcelas daquela fatura. **Em aberto** = total − pago (mínimo 0).
 - **Situação**: aberta (antes do fechamento), fechada (entre fechamento e vencimento), atrasada
   (após o vencimento com valor em aberto), paga (pago ≥ total).
-- **Limite comprometido** = soma do valor em aberto de todas as faturas (atuais e futuras).
+- **Limite comprometido** = soma do valor em aberto de todas as faturas (atuais e futuras), sem contar
+  ocorrências futuras de recorrências no cartão (ex.: assinatura ainda não cobrada).
   **Limite disponível** = limite total − comprometido (pode ficar negativo).
 - **Fatura atual** = a fatura em que cairia uma compra feita hoje.
-- **Pagamento**: um registro por fatura e data de pagamento (o mesmo id nos dois celulares); dois
-  pagamentos no mesmo dia somam no mesmo registro. Cada pagamento sai do saldo na própria data, então
-  um pagamento parcial feito em outro mês não altera o saldo histórico. "Desfazer" remove todos os
-  pagamentos daquela fatura.
+- **Pagamento**: cada pagamento sai do saldo na própria data, então um pagamento parcial feito em
+  outro mês não altera o saldo histórico. Um novo pagamento no mesmo dia, no mesmo celular, soma no
+  registro do dia; pagamentos feitos nos dois celulares ao mesmo tempo ficam separados e nenhum se
+  perde. Não é aceito valor acima do que falta pagar. "Desfazer" remove todos os pagamentos daquela
+  fatura. Pagamentos continuam no histórico do saldo mesmo se o cartão for excluído.
+- **Parcelas restantes** incluem as de faturas vencidas ainda não quitadas.
   Pagamento parcial deixa o restante em aberto. Juros e rotativo não são calculados.
 - **Simulação**: calcula parcelas, faturas afetadas e limite sem gravar nada.
 - **Assinaturas** (recorrência no cartão): cada mês gera uma compra de 1 parcela no dia definido.
@@ -135,7 +139,8 @@ Metas não reservam, não bloqueiam e não descontam nada do saldo.
 ## 10. Patrimônio
 
 - **Investido** em uma data: entradas em ordem cronológica; "atualização" define o valor total
-  naquele dia; aporte soma; resgate subtrai.
+  naquele dia; aporte soma; resgate subtrai, sem deixar o investido negativo. O
+  patrimônio atual considera as entradas com data até hoje.
 - **Obrigações** = valor em aberto de todas as faturas (inclui parcelas futuras).
 - **Patrimônio líquido** = saldo disponível + investido − obrigações.
 - Despesas à vista pendentes e recorrências futuras não são obrigações (são planejamento).

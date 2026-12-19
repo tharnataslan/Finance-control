@@ -77,15 +77,31 @@ export class SupabaseRemote implements Remote {
   }
 
   async pull(table: TableName, since: string | null) {
-    const out: ServerRow[] = [];
-    for (let from = 0; ; from += PAGE) {
+    // Paginação por data de alteração: cada página recomeça a partir do updated_at da última
+    // linha recebida. Assim, uma linha alterada durante a leitura (que muda de posição) não faz
+    // outra ser pulada. Repetições são descartadas pelo id.
+    const out = new Map<string, ServerRow>();
+    let cursor = since;
+    let from = 0;
+    for (;;) {
       let q = this.client.from(table).select('*').order('updated_at', { ascending: true }).order('id').range(from, from + PAGE - 1);
-      if (since) q = q.gte('updated_at', since);
+      if (cursor) q = q.gte('updated_at', cursor);
       const { data, error } = await q;
       if (error) throw classify(error);
-      out.push(...(data ?? []).map((r) => fromRow(table, r)));
+      for (const r of data ?? []) {
+        const row = fromRow(table, r);
+        out.delete(row.id);
+        out.set(row.id, row);
+      }
       if (!data || data.length < PAGE) break;
+      const last = (data[data.length - 1] as { updated_at: string }).updated_at;
+      if (last !== cursor) {
+        cursor = last;
+        from = 0;
+      } else {
+        from += PAGE; // página inteira com o mesmo updated_at: avança dentro dele
+      }
     }
-    return out;
+    return [...out.values()];
   }
 }

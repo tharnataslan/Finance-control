@@ -35,8 +35,8 @@ export function cashFlows(ledger: Ledger): CashFlow[] {
     else if (t.kind === 'adjustment') flows.push({ date: t.date, amountCents: t.amountCents, type: 'adjustment' });
     else if (t.kind === 'expense' && t.method === 'cash') flows.push({ date: t.date, amountCents: -t.amountCents, type: 'expense' });
   }
+  // Pagamentos continuam no histórico mesmo se o cartão for excluído depois (o dinheiro saiu).
   for (const p of ledger.state.invoicePayments) {
-    if (!ledger.cardsById.has(p.cardId)) continue;
     flows.push({ date: p.date, amountCents: -p.amountCents, type: 'invoice' });
   }
   for (const i of ledger.state.investments) {
@@ -51,9 +51,13 @@ export function initialBalance(ledger: Ledger): Cents {
   return ledger.state.settings?.initialBalanceCents ?? 0;
 }
 
-/** Saldo disponível atual = saldo inicial + todos os movimentos confirmados. */
+/**
+ * Saldo disponível atual = saldo inicial + movimentos confirmados com data até hoje.
+ * Um movimento marcado como pago/recebido com data futura só entra no saldo nessa data
+ * (até lá, aparece na projeção do mês dele).
+ */
 export function currentBalance(ledger: Ledger): Cents {
-  return cashFlows(ledger).reduce((s, f) => s + f.amountCents, initialBalance(ledger));
+  return balanceAt(ledger, ledger.today);
 }
 
 /** Saldo disponível realizado ao final do dia `date`. */
@@ -175,6 +179,13 @@ export function projection(ledger: Ledger, months = 12): ProjectionMonth[] {
     else if (t.kind === 'expense' && t.method === 'cash') add(outflow, m, t.amountCents);
     else if (t.kind === 'adjustment') add(t.amountCents >= 0 ? inflow : outflow, m, Math.abs(t.amountCents));
   }
+  // Movimentos já confirmados, mas com data futura: ainda não estão no saldo atual.
+  for (const f of cashFlows(ledger)) {
+    if (f.date <= ledger.today) continue;
+    const m = monthOf(f.date);
+    if (m > last) continue;
+    add(f.amountCents >= 0 ? inflow : outflow, m, Math.abs(f.amountCents));
+  }
   for (const inv of ledger.invoices.values()) {
     if (inv.openCents <= 0) continue;
     const m = bucket(inv.month);
@@ -269,10 +280,16 @@ export function cardSummary(ledger: Ledger, card: Card): CardSummary {
   const currentMonth = invoiceMonthFor(ledger.today, card);
   const current = getInvoice(ledger, card.id, currentMonth);
   const nextDue = invoices.find((i) => i.openCents > 0) ?? null;
-  const committedCents = invoices.reduce((s, i) => s + i.openCents, 0);
+  // Limite comprometido: só o que já foi efetivamente comprado. Ocorrências futuras de
+  // recorrências no cartão (ex.: assinaturas ainda não cobradas) não ocupam o limite.
+  const committedCents = invoices.reduce((s, i) => {
+    const notYet = i.items.reduce((n, it) => (it.purchase.virtual && it.purchase.date > ledger.today ? n + it.amountCents : n), 0);
+    return s + Math.max(0, i.totalCents - notYet - i.paidCents);
+  }, 0);
   const byPurchase = new Map<string, { purchase: EffectiveTx; remaining: number; remainingCents: Cents; lastMonth: MonthKey }>();
   for (const inv of invoices) {
-    if (inv.month < currentMonth || inv.status === 'paid') continue;
+    // Inclui faturas vencidas ainda não quitadas: as parcelas delas continuam devidas.
+    if (inv.status === 'paid' || (inv.month < currentMonth && inv.openCents <= 0)) continue;
     for (const item of inv.items) {
       if (item.installments < 2) continue;
       const e = byPurchase.get(item.purchase.id) ?? { purchase: item.purchase, remaining: 0, remainingCents: 0, lastMonth: item.invoiceMonth };
@@ -335,7 +352,7 @@ export function investedAt(ledger: Ledger, date?: ISODate): Cents {
     if (date && i.date > date) break;
     if (i.type === 'valuation') v = i.amountCents;
     else if (i.type === 'contribution') v += i.amountCents;
-    else v -= i.amountCents;
+    else v = Math.max(0, v - i.amountCents); // resgate nunca deixa o investido negativo
   }
   return v;
 }
@@ -357,7 +374,7 @@ export interface WealthSummary {
 
 export function wealthSummary(ledger: Ledger): WealthSummary {
   const balance = currentBalance(ledger);
-  const invested = investedAt(ledger);
+  const invested = investedAt(ledger, ledger.today);
   const obl = obligations(ledger);
   return { balance, invested, obligations: obl, netWorth: balance + invested - obl };
 }

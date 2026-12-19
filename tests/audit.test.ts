@@ -104,9 +104,8 @@ describe('auditoria', () => {
     expect(balanceAt(l, '2026-12-31')).toBe(70000);
     expect(getInvoice(l, c.id, '2026-11').status).toBe('paid');
     expect(currentBalance(l)).toBe(70000);
-    // pagar duas vezes no mesmo dia (ou nos dois celulares) continua sendo um registro só
-    const same1 = payInvoice(s, getInvoice(l, c.id, '2026-11'), 0, '2026-12-05');
-    expect(same1[0].record.id).toBe(s.invoicePayments.find((p) => p.date === '2026-12-05')!.id);
+    // fatura quitada: um pagamento a mais é recusado
+    expect(() => payInvoice(s, getInvoice(l, c.id, '2026-11'), 100, '2026-12-05')).toThrow();
     // desfazer remove todos os pagamentos da fatura
     s = apply(s, undoInvoicePayment(s, getInvoice(l, c.id, '2026-11')));
     expect(currentBalance(ledger(s))).toBe(100000);
