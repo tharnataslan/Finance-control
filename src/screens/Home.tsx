@@ -59,7 +59,7 @@ export function Home() {
         <Section title="Atenção" action={<button className="min-h-9 px-1 text-[14px] text-accent" onClick={() => go('mais/pendencias')}>Ver todas</button>}>
           {topAlerts.map((a, i) => (
             <Row key={i} icon={<AlertTriangle size={18} className={cx('shrink-0', a.priority <= 2 ? 'text-neg' : 'text-warn')} aria-hidden />} title={a.title} subtitle={alertText(a)}
-              onClick={() => (a.tx ? openTx(a.tx) : a.invoice ? go(`cartao/${a.invoice.cardId}/${a.invoice.month}`) : a.type.startsWith('budget') ? go('planejamento/orcamento') : go('planejamento/projecao'))} chevron />
+              onClick={() => (a.tx ? openTx(a.tx) : a.invoice ? go(`cartao/${a.invoice.cardId}/${a.invoice.month}`) : a.type.startsWith('budget') ? go('planejamento/orcamento') : a.type === 'withdrawal_uncovered' ? go('mais/patrimonio') : go('planejamento/projecao'))} chevron />
           ))}
         </Section>
       )}

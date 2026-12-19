@@ -13,8 +13,10 @@ export function buildState(records: LocalRecord[]): FinanceState {
     investments: [],
     goals: [],
     deletedTransactionIds: new Set(),
+    unsyncedIds: new Set(),
   };
   for (const r of records) {
+    if (r.serverVersion === 0 && !r.deleted) s.unsyncedIds!.add(r.id);
     if (r.deleted) {
       if (r.table === 'transactions') s.deletedTransactionIds.add(r.id);
       continue;

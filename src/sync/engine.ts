@@ -45,13 +45,7 @@ export function sameData(a: Data | null, b: Data | null): boolean {
 type MergeResult = { ok: true; data: Data; deleted: boolean } | { ok: false; conflict: Omit<Conflict, 'key' | 'table' | 'id' | 'at'> };
 
 /** Mesclagem de 3 vias: base (última versão conhecida do servidor), local e remota. */
-/**
- * Campos que acumulam valores (ex.: total pago num pagamento de fatura): quando os dois lados
- * mudaram, as duas diferenças são somadas em vez de uma substituir a outra.
- */
-export const ADDITIVE_FIELDS: Partial<Record<TableName, string[]>> = { invoice_payments: ['amountCents'] };
-
-export function merge3(base: Data | null, baseDeleted: boolean, local: Data, localDeleted: boolean, remote: ServerRow, additive: string[] = []): MergeResult {
+export function merge3(base: Data | null, baseDeleted: boolean, local: Data, localDeleted: boolean, remote: ServerRow): MergeResult {
   const remoteData = remote.data;
   const conflictBase = { local, localDeleted, remote: remoteData, remoteDeleted: remote.deleted, remoteVersion: remote.version };
   if (remote.deleted && localDeleted) return { ok: true, data: remoteData, deleted: true };
@@ -71,12 +65,8 @@ export function merge3(base: Data | null, baseDeleted: boolean, local: Data, loc
   const fields: string[] = [];
   for (const k of keys) {
     const l = local[k], r = remoteData[k];
-    const b = base ? base[k] : undefined;
-    if (additive.includes(k) && typeof l === 'number' && typeof r === 'number' && typeof b === 'number' && l !== b && r !== b) {
-      merged[k] = r + (l - b); // os dois aparelhos somaram valores: mantém as duas somas
-      continue;
-    }
     if (sameValue(l, r)) continue;
+    const b = base ? base[k] : undefined;
     if (base && sameValue(l, b)) continue; // só o remoto mudou
     if (base && sameValue(r, b)) {
       merged[k] = l; // só o local mudou
@@ -245,7 +235,7 @@ export class SyncEngine {
         }
         continue;
       }
-      const m = merge3(sentRec.serverData, sentRec.serverDeleted, sentRec.data, sentRec.deleted, server, ADDITIVE_FIELDS[sentRec.table]);
+      const m = merge3(sentRec.serverData, sentRec.serverDeleted, sentRec.data, sentRec.deleted, server);
       if (!m.ok) {
         // Se houve edição local enquanto consultávamos o servidor, refaz a análise com ela.
         if (!(await this.unchanged(key, sentRec))) continue;

@@ -51,7 +51,8 @@ function TxFormSheet({ preset, editing, onClose }: { preset?: AddPreset; editing
   const [installments, setInstallments] = useState(editing?.installments ?? 1);
   const [paidInstallments, setPaidInstallments] = useState(editing?.paidInstallments ?? 0);
   const [date, setDate] = useState(editing?.date ?? todayISO());
-  const [status, setStatus] = useState<'paid' | 'pending'>(editing ? (editing.virtual ? 'pending' : editing.status) : 'paid');
+  // Receita nova começa "a receber": só conta como recebida quando a pessoa escolhe isso.
+  const [status, setStatus] = useState<'paid' | 'pending'>(editing ? (editing.virtual ? 'pending' : editing.status) : (preset?.kind ?? 'expense') === 'income' ? 'pending' : 'paid');
   const [recurring, setRecurring] = useState(false);
   const [variable, setVariable] = useState(false);
   const [notes, setNotes] = useState(editing?.notes ?? '');
@@ -60,6 +61,23 @@ function TxFormSheet({ preset, editing, onClose }: { preset?: AddPreset; editing
   const [saving, setSaving] = useState(false);
 
   const isCard = kind === 'expense' && method === 'card';
+  // Data futura: fica prevista (pendente) até a confirmação, sem mexer no saldo de hoje.
+  const future = date > todayISO();
+  const effectiveStatus: 'paid' | 'pending' = future ? 'pending' : status;
+  const changeKind = (k: 'income' | 'expense') => {
+    setKind(k);
+    if (!editing) setStatus(k === 'income' ? 'pending' : 'paid');
+  };
+  const statusField = !isCard && (
+    <Field label="Situação" hint={future ? 'Data futura: fica como prevista até você confirmar.' : kind === 'income' && effectiveStatus === 'pending' ? 'Não entra no saldo até você marcar como recebida.' : undefined}>
+      <Segmented
+        label="Situação"
+        value={effectiveStatus}
+        onChange={(v) => { if (!future) setStatus(v); }}
+        options={(kind === 'income' ? [{ value: 'paid' as const, label: 'Recebida' }, { value: 'pending' as const, label: 'A receber' }] : [{ value: 'paid' as const, label: 'Paga' }, { value: 'pending' as const, label: 'Pendente' }]).filter((o) => !future || o.value === 'pending')}
+      />
+    </Field>
+  );
   const categories = useMemo(
     () => state.categories.filter((c: Category) => c.kind === kind && (!c.archived || c.id === editing?.categoryId)),
     [state.categories, kind, editing?.categoryId],
@@ -87,7 +105,7 @@ function TxFormSheet({ preset, editing, onClose }: { preset?: AddPreset; editing
           createEntry({
             kind, amountCents: amount, description: description.trim(), categoryId: cat, method: kind === 'income' ? 'cash' : method,
             cardId: isCard ? cardId : null, installments: isCard ? installments : 1, paidInstallments: isCard ? paidInstallments : 0,
-            date, status, notes: notes.trim(), recurring, variable,
+            date, status: effectiveStatus, notes: notes.trim(), recurring, variable,
           }),
         );
         localStorage.setItem(LAST_KEY, JSON.stringify({ method: kind === 'expense' ? method : last.method, cardId: isCard ? cardId : last.cardId }));
@@ -117,7 +135,7 @@ function TxFormSheet({ preset, editing, onClose }: { preset?: AddPreset; editing
         }
         const base = editTx(state, editing, {
           description: description.trim(), amountCents: amount, categoryId: cat, date, notes: notes.trim(),
-          status: isCard ? 'paid' : status, method: kind === 'income' ? 'cash' : method, cardId: isCard ? cardId : null,
+          status: isCard ? 'paid' : effectiveStatus, method: kind === 'income' ? 'cash' : method, cardId: isCard ? cardId : null,
         }, scope);
         // parcelas só existem em compras avulsas no cartão
         const changes = base.map((c) =>
@@ -158,7 +176,7 @@ function TxFormSheet({ preset, editing, onClose }: { preset?: AddPreset; editing
           <Segmented
             label="Tipo"
             value={kind}
-            onChange={setKind}
+            onChange={changeKind}
             options={[{ value: 'expense', label: 'Despesa' }, { value: 'income', label: 'Receita' }]}
           />
         )}
@@ -193,6 +211,8 @@ function TxFormSheet({ preset, editing, onClose }: { preset?: AddPreset; editing
             ))}
           </div>
         </div>
+
+        {kind === 'income' && statusField}
 
         {kind === 'expense' && !(editing?.recurrenceId && editing.method === 'card') && (
           <div className="space-y-3">
@@ -240,16 +260,7 @@ function TxFormSheet({ preset, editing, onClose }: { preset?: AddPreset; editing
             <Field label={isCard ? 'Data da compra' : 'Data'}>
               <input type="date" className={inputCls} value={date} onChange={(e) => setDate(e.target.value)} />
             </Field>
-            {!isCard && (
-              <Field label="Situação">
-                <Segmented
-                  label="Situação"
-                  value={status}
-                  onChange={setStatus}
-                  options={kind === 'income' ? [{ value: 'paid', label: 'Recebida' }, { value: 'pending', label: 'A receber' }] : [{ value: 'paid', label: 'Paga' }, { value: 'pending', label: 'Pendente' }]}
-                />
-              </Field>
-            )}
+            {kind === 'expense' && statusField}
             {!editing && (
               <label className="flex min-h-12 items-center justify-between rounded-xl bg-surface px-3">
                 <span>Repetir todo mês</span>

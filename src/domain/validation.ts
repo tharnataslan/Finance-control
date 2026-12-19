@@ -19,6 +19,8 @@ const day: Rule = (v) => Number.isInteger(v) && (v as number) >= 1 && (v as numb
 const int = (min: number, max: number): Rule => (v) => Number.isInteger(v) && (v as number) >= min && (v as number) <= max;
 const oneOf = (...vals: string[]): Rule => (v) => typeof v === 'string' && vals.includes(v);
 const nullable = (r: Rule): Rule => (v) => v === null || r(v);
+/** Campo acrescentado depois: registros antigos não o têm. */
+const optional = (r: Rule): Rule => (v) => v === undefined || v === null || r(v);
 
 const base = { id: uuid, createdAt: isStr };
 
@@ -51,6 +53,7 @@ export const SCHEMAS: Record<TableName, Record<string, Rule>> = {
     notes: text,
     recurrenceId: nullable(uuid),
     occurrenceMonth: nullable(month),
+    firstInvoiceMonth: optional(month),
   },
   recurrences: {
     ...base,
@@ -65,6 +68,7 @@ export const SCHEMAS: Record<TableName, Record<string, Rule>> = {
     startMonth: month,
     endMonth: nullable(month),
     notes: text,
+    splitFrom: optional(uuid),
   },
   invoice_payments: { ...base, cardId: uuid, invoiceMonth: month, amountCents: posCents, date },
   investments: { ...base, type: oneOf('contribution', 'withdrawal', 'valuation'), amountCents: posCents, date, affectsBalance: bool, notes: text },

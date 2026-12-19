@@ -225,11 +225,23 @@ create table if not exists public.goals (
   primary key (user_id, id)
 );
 
+-- Atualização de dez/2026 (segura para bancos já existentes: só acrescenta colunas opcionais,
+-- nenhum dado é alterado).
+--   first_invoice_month: fatura da 1ª parcela de uma compra no cartão, fixada quando uma fatura
+--                        dela é paga (mudar o ciclo do cartão não altera faturas já pagas).
+--   split_from:          série anterior de uma recorrência dividida por "este e os próximos".
+alter table public.transactions add column if not exists first_invoice_month text
+  check (first_invoice_month is null or first_invoice_month ~ '^\d{4}-(0[1-9]|1[0-2])$');
+alter table public.recurrences add column if not exists split_from uuid;
+
 select public.fc_setup_table(t)
 from unnest(array['settings', 'categories', 'cards', 'transactions', 'recurrences', 'invoice_payments', 'investments', 'goals']) as t;
 
 -- Somente o dono executa as funções internas.
 revoke all on function public.fc_setup_table(text) from public, anon, authenticated;
+
+-- Recarrega o cache de colunas da API (necessário após acrescentar colunas).
+notify pgrst, 'reload schema';
 
 -- Pronto. Verificação rápida (deve listar 8 tabelas com rls = true):
 select tablename, rowsecurity as rls from pg_tables

@@ -42,6 +42,8 @@ saldo disponível = saldo inicial
 
 - Saldo atual: considera os itens confirmados com data até hoje. Um item marcado como pago ou
   recebido com data futura só entra no saldo nessa data; até lá, aparece na projeção do mês dele.
+- Receita nova começa como **a receber** e só entra no saldo quando é marcada como recebida.
+  Lançamento com data futura sempre fica previsto (pendente) até a confirmação.
 - Saldo ao fim de um mês: considera os confirmados com data até o último dia do mês.
 - Saldo inicial do mês = saldo ao fim do mês anterior. Não existe fechamento manual: o saldo é
   transportado automaticamente, e alterar um mês passado recalcula todos os seguintes.
@@ -95,12 +97,20 @@ saldo realizado no fim do mês.
 - **Limite comprometido** = soma do valor em aberto de todas as faturas (atuais e futuras), sem contar
   ocorrências futuras de recorrências no cartão (ex.: assinatura ainda não cobrada).
   **Limite disponível** = limite total − comprometido (pode ficar negativo).
-- **Fatura atual** = a fatura em que cairia uma compra feita hoje.
-- **Pagamento**: cada pagamento sai do saldo na própria data, então um pagamento parcial feito em
-  outro mês não altera o saldo histórico. Um novo pagamento no mesmo dia, no mesmo celular, soma no
-  registro do dia; pagamentos feitos nos dois celulares ao mesmo tempo ficam separados e nenhum se
-  perde. Não é aceito valor acima do que falta pagar. "Desfazer" remove todos os pagamentos daquela
-  fatura. Pagamentos continuam no histórico do saldo mesmo se o cartão for excluído.
+- **Fatura atual** = a fatura em que cairia uma compra feita hoje. Faturas de meses seguintes são
+  **previstas**: aparecem com os valores previstos, mas o botão de pagar só aparece quando viram a
+  fatura atual (ou estão fechadas/atrasadas).
+- **Pagamento**: cada pagamento é um registro próprio e sai do saldo na própria data (pagamento com
+  data futura fica agendado), então um pagamento parcial feito em outro mês não altera o saldo
+  histórico. Só soma num registro do mesmo dia se ele ainda não foi enviado ao servidor por este
+  celular; pagamentos feitos nos dois celulares nunca se sobrepõem. Não é aceito valor acima do que
+  falta pagar. "Desfazer" remove todos os pagamentos daquela fatura. Pagamentos continuam no
+  histórico do saldo mesmo se o cartão for excluído.
+- **Pago a mais** (ex.: os dois celulares pagaram a mesma fatura ao mesmo tempo): nada é apagado; o
+  excedente vira crédito que abate as próximas faturas do mesmo cartão, e o app avisa.
+- **Fatura paga fica congelada**: ao pagar, as compras dela ficam fixadas naquela fatura. Mudar o
+  fechamento/vencimento do cartão só recalcula compras de faturas sem pagamento. Editar a data ou o
+  cartão de uma compra volta a calcular a fatura pela nova data.
 - **Parcelas restantes** incluem as de faturas vencidas ainda não quitadas.
   Pagamento parcial deixa o restante em aberto. Juros e rotativo não são calculados.
 - **Simulação**: calcula parcelas, faturas afetadas e limite sem gravar nada.
@@ -114,7 +124,9 @@ saldo realizado no fim do mês.
 - Confirmar permite corrigir valor e data (valores variáveis são estimativas até a confirmação).
 - Editar/excluir "somente esta" afeta só aquele mês. "Esta e as próximas" encerra a recorrência
   no mês anterior e cria outra a partir deste mês. Lançamentos já pagos/recebidos nunca são
-  alterados silenciosamente.
+  alterados silenciosamente. A nova série só vale enquanto a anterior termina no mês imediatamente
+  antes dela: se os dois celulares dividirem a mesma série em meses diferentes, a série anterior
+  fica em conflito e só a divisão escolhida gera lançamentos (nunca duas receitas no mesmo mês).
 
 ## 8. Orçamento
 
@@ -142,7 +154,10 @@ Metas não reservam, não bloqueiam e não descontam nada do saldo.
   naquele dia; aporte soma; resgate subtrai, sem deixar o investido negativo. O
   patrimônio atual considera as entradas com data até hoje.
 - **Obrigações** = valor em aberto de todas as faturas (inclui parcelas futuras).
-- **Patrimônio líquido** = saldo disponível + investido − obrigações.
+- **Patrimônio líquido** = saldo disponível + investido − obrigações − resgates maiores que o
+  patrimônio registrado. O app não deixa lançar um resgate maior que o investido na data; se isso
+  acontecer por dados antigos ou pelos dois celulares, o movimento é mantido, o excedente não vira
+  patrimônio e o app avisa.
 - Despesas à vista pendentes e recorrências futuras não são obrigações (são planejamento).
 
 ## 11. Indicadores percentuais

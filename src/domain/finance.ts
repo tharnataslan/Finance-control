@@ -347,14 +347,27 @@ function sortInvestments(list: Investment[]) {
  * total naquele dia; aporte soma; resgate subtrai.
  */
 export function investedAt(ledger: Ledger, date?: ISODate): Cents {
+  return investmentTrack(ledger, date).invested;
+}
+
+/**
+ * Investido (nunca negativo) e a parte de resgates maior que o patrimônio registrado.
+ * Esse excedente não é apagado (o dinheiro entrou no saldo), mas também não cria patrimônio:
+ * é descontado do patrimônio líquido e gera um aviso.
+ */
+export function investmentTrack(ledger: Ledger, date?: ISODate): { invested: Cents; uncovered: Cents } {
   let v = 0;
+  let uncovered = 0;
   for (const i of sortInvestments(ledger.state.investments)) {
     if (date && i.date > date) break;
     if (i.type === 'valuation') v = i.amountCents;
     else if (i.type === 'contribution') v += i.amountCents;
-    else v = Math.max(0, v - i.amountCents); // resgate nunca deixa o investido negativo
+    else {
+      uncovered += Math.max(0, i.amountCents - v);
+      v = Math.max(0, v - i.amountCents);
+    }
   }
-  return v;
+  return { invested: v, uncovered };
 }
 
 /** Obrigações financeiras: tudo que falta pagar nos cartões (faturas abertas + parcelas futuras). */
@@ -368,15 +381,15 @@ export interface WealthSummary {
   balance: Cents;
   invested: Cents;
   obligations: Cents;
-  /** Patrimônio líquido = saldo disponível + investido − obrigações. */
+  /** Patrimônio líquido = saldo disponível + investido − obrigações − resgates sem patrimônio registrado. */
   netWorth: Cents;
 }
 
 export function wealthSummary(ledger: Ledger): WealthSummary {
   const balance = currentBalance(ledger);
-  const invested = investedAt(ledger, ledger.today);
+  const { invested, uncovered } = investmentTrack(ledger, ledger.today);
   const obl = obligations(ledger);
-  return { balance, invested, obligations: obl, netWorth: balance + invested - obl };
+  return { balance, invested, obligations: obl, netWorth: balance + invested - obl - uncovered };
 }
 
 export function wealthEvolution(ledger: Ledger, months: MonthKey[]): { month: MonthKey; invested: Cents; balance: Cents }[] {
@@ -460,7 +473,9 @@ export type AlertType =
   | 'income_pending'
   | 'budget_exceeded'
   | 'budget_warning'
-  | 'negative_forecast';
+  | 'negative_forecast'
+  | 'card_credit'
+  | 'withdrawal_uncovered';
 
 export interface Alert {
   type: AlertType;
@@ -505,6 +520,12 @@ export function alerts(ledger: Ledger): Alert[] {
     else if (line.state === 'warning')
       out.push({ type: 'budget_warning', priority: 5, title: 'Orçamento perto do limite', detail: `${cat(line.categoryId)} · ${line.pct?.toLocaleString('pt-BR')}% usado`, categoryId: line.categoryId, month: ledger.currentMonth });
   }
+  for (const [cardId, cents] of ledger.cardCredit) {
+    const name = ledger.cardsById.get(cardId)?.name ?? 'Cartão';
+    out.push({ type: 'card_credit', priority: 3, title: 'Fatura paga a mais', detail: `${name}: o excedente fica como crédito nas próximas faturas`, amountCents: cents });
+  }
+  const { uncovered } = investmentTrack(ledger, today);
+  if (uncovered > 0) out.push({ type: 'withdrawal_uncovered', priority: 3, title: 'Resgate maior que o patrimônio registrado', detail: 'Confira os lançamentos de patrimônio', amountCents: uncovered });
   const neg = projection(ledger, 12).find((p) => p.closing < 0);
   if (neg) out.push({ type: 'negative_forecast', priority: 2, title: 'Previsão de saldo negativo', detail: neg.month, amountCents: neg.closing, month: neg.month });
   return out.sort((a, b2) => a.priority - b2.priority || (a.date ?? '').localeCompare(b2.date ?? ''));

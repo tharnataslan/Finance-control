@@ -111,6 +111,13 @@ segundos ela aparece no outro (ou ao abrir o app). No topo da tela aparece **●
 **Authentication → Sign In / Providers** e desligue **Allow new users to sign up**. Assim ninguém
 mais consegue criar contas no seu projeto (mesmo que criasse, não veria seus dados).
 
+## Atualizar o banco depois de uma nova versão
+
+Quando uma versão nova pedir atualização do banco, faça de novo a Etapa 1, itens 3 a 6: abra o
+SQL Editor, cole **todo** o `supabase/schema.sql` e clique em **Run**. O script pode ser executado
+mais de uma vez: ele só acrescenta o que falta e **não apaga nem altera** os dados de vocês.
+Faça isso **antes** de abrir a versão nova nos celulares.
+
 ## Primeiros cadastros sugeridos (tudo opcional)
 
 1. **Mais → Saldo inicial e ajustes**: quanto vocês têm hoje somando as contas.

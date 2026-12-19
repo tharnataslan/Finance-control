@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from 'react';
 import { AlertTriangle, BarChart3, Bell, Database, FolderOpen, Landmark, LogOut, RefreshCw, Scale, Tags } from 'lucide-react';
 import { addMonths, lastMonths, todayISO } from '../lib/dates';
 import {
-  alerts, categoryDistribution, compareWithPrevious, currentBalance, monthSummary, wealthEvolution, wealthSummary,
+  alerts, categoryDistribution, compareWithPrevious, currentBalance, investedAt, monthSummary, wealthEvolution, wealthSummary,
 } from '../domain/finance';
 import { newId } from '../domain/ids';
 import { adjustBalance, put, remove } from '../domain/operations';
@@ -116,9 +116,14 @@ function InvestmentSheet({ type, onClose }: { type: InvestmentType; onClose: () 
   const [date, setDate] = useState(todayISO());
   const [affects, setAffects] = useState(true);
   const [notes, setNotes] = useState('');
+  const [error, setError] = useState<string | null>(null);
   const title = { contribution: 'Novo aporte', withdrawal: 'Novo resgate', valuation: 'Atualizar valor investido' }[type];
   async function save() {
     if (amount <= 0 && type !== 'valuation') return;
+    if (type === 'withdrawal') {
+      const available = investedAt(ledger, date);
+      if (amount > available) return setError(`O resgate não pode ser maior que o patrimônio registrado nessa data (${brl(available)}). Registre antes o aporte ou atualize o valor investido.`);
+    }
     const rec: Investment = { id: newId(), createdAt: new Date().toISOString(), type, amountCents: amount, date, affectsBalance: type === 'valuation' ? false : affects, notes: notes.trim() };
     await commit([put('investments', rec)]);
     toast('Registrado');
@@ -138,6 +143,7 @@ function InvestmentSheet({ type, onClose }: { type: InvestmentType; onClose: () 
           </label>
         )}
         <Field label="Observações"><input className={inputCls} value={notes} maxLength={200} onChange={(e) => setNotes(e.target.value)} /></Field>
+        {error && <p className="px-1 text-[14px] text-neg">{error}</p>}
       </div>
     </Sheet>
   );
@@ -230,7 +236,7 @@ function Pending() {
         {list.length === 0 && <Empty>Nenhuma pendência. Tudo em dia.</Empty>}
         {list.map((a, i) => (
           <Row key={i} icon={<AlertTriangle size={18} className={cx('shrink-0', a.priority <= 2 ? 'text-neg' : 'text-warn')} aria-hidden />} title={a.title} subtitle={alertText(a)}
-            onClick={() => (a.tx ? openTx(a.tx) : a.invoice ? go(`cartao/${a.invoice.cardId}/${a.invoice.month}`) : a.type.startsWith('budget') ? go('planejamento/orcamento') : go('planejamento/projecao'))} chevron />
+            onClick={() => (a.tx ? openTx(a.tx) : a.invoice ? go(`cartao/${a.invoice.cardId}/${a.invoice.month}`) : a.type.startsWith('budget') ? go('planejamento/orcamento') : a.type === 'withdrawal_uncovered' ? go('mais/patrimonio') : go('planejamento/projecao'))} chevron />
         ))}
       </Section>
       <p className="px-1 text-[13px] text-ink2">Alertas internos: contas atrasadas ou que vencem em até 5 dias, faturas, receitas a confirmar, orçamento perto do limite (80%) ou ultrapassado e previsão de saldo negativo nos próximos 12 meses.</p>

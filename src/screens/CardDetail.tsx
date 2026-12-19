@@ -29,6 +29,8 @@ export function CardDetail() {
   const s = cardSummary(ledger, card);
   const month = route[2] && /^\d{4}-\d{2}$/.test(route[2]) ? route[2] : (s.nextDue && s.nextDue.month < s.current.month ? s.nextDue.month : s.current.month);
   const inv = getInvoice(ledger, card.id, month);
+  // Fatura de um mês depois da atual ainda não foi gerada pelo banco: os valores são previstos.
+  const isFuture = month > s.current.month;
   const setMonth = (m: string) => go(`cartao/${card.id}/${m}`);
 
   async function archive() {
@@ -71,11 +73,11 @@ export function CardDetail() {
         <div className="border-t border-line bg-surface px-4 py-3">
           <div className="flex items-end justify-between">
             <div>
-              <div className={cx('text-[13px]', inv.status === 'overdue' ? 'text-neg' : inv.status === 'paid' ? 'text-pos' : 'text-ink2')}>{STATUS[inv.status]}</div>
+              <div className={cx('text-[13px]', inv.status === 'overdue' ? 'text-neg' : inv.status === 'paid' ? 'text-pos' : 'text-ink2')}>{isFuture && inv.status !== 'paid' && inv.status !== 'empty' ? 'Prevista' : STATUS[inv.status]}</div>
               <div className="num text-[26px] font-semibold">{brl(inv.totalCents)}</div>
               {inv.paidCents > 0 && <div className="num text-[13px] text-ink2">pago {brl(inv.paidCents)}{inv.openCents > 0 ? ` · falta ${brl(inv.openCents)}` : ''}</div>}
             </div>
-            {inv.openCents > 0 && <Button small onClick={() => setPaying(true)}>Pagar fatura</Button>}
+            {inv.openCents > 0 && !isFuture && <Button small onClick={() => setPaying(true)}>Pagar fatura</Button>}
             {inv.openCents === 0 && inv.paidCents > 0 && (
               <Button small variant="plain" onClick={async () => {
                 const ok = await ask({ title: 'Desfazer pagamento?', message: 'O valor volta para o saldo disponível.', choices: [{ value: 'y', label: 'Desfazer', danger: true }] });
@@ -83,6 +85,7 @@ export function CardDetail() {
               }}>Desfazer pagamento</Button>
             )}
           </div>
+          {isFuture && inv.openCents > 0 && <p className="mt-2 text-[13px] text-ink2">Fatura futura: valores previstos. O pagamento fica disponível quando ela for a fatura atual.</p>}
         </div>
         <div className="overflow-hidden rounded-b-2xl bg-surface">
           {inv.items.length === 0 && <Empty>Nenhuma compra nesta fatura.</Empty>}
@@ -134,12 +137,12 @@ function PaySheet({ cardName, open, onClose, onPay }: { cardName: string; open: 
   const [amount, setAmount] = useState(open);
   const [date, setDate] = useState(todayISO());
   return (
-    <Sheet open onClose={onClose} title={`Pagar fatura ${cardName}`} footer={<Button full disabled={amount <= 0} onClick={() => onPay(Math.min(amount, open), date)}>Confirmar pagamento</Button>}>
+    <Sheet open onClose={onClose} title={`Pagar fatura ${cardName}`} footer={<Button full disabled={amount <= 0 || amount > open} onClick={() => onPay(amount, date)}>Confirmar pagamento</Button>}>
       <div className="space-y-3">
-        <Field label="Valor pago" hint={amount < open ? `Pagamento parcial: ficará ${brl(open - amount)} em aberto.` : 'O valor sai do saldo disponível. As compras já foram contadas como despesas.'}>
+        <Field label="Valor pago" hint={amount > open ? `O valor é maior que o aberto (${brl(open)}).` : amount < open ? `Pagamento parcial: ficará ${brl(open - amount)} em aberto.` : 'O valor sai do saldo disponível. As compras já foram contadas como despesas.'}>
           <MoneyInput label="Valor pago" value={amount} onChange={setAmount} />
         </Field>
-        <Field label="Data do pagamento"><input type="date" className={inputCls} value={date} onChange={(e) => setDate(e.target.value)} /></Field>
+        <Field label="Data do pagamento" hint={date > todayISO() ? `Pagamento agendado: só sai do saldo em ${dateBR(date)}.` : undefined}><input type="date" className={inputCls} value={date} onChange={(e) => setDate(e.target.value)} /></Field>
       </div>
     </Sheet>
   );
@@ -169,7 +172,7 @@ export function CardFormSheet({ card, onClose }: { card?: Card; onClose: () => v
           <Field label="Dia de fechamento"><select className={inputCls} value={closingDay} onChange={(e) => setClosingDay(Number(e.target.value))}>{days.map((d) => <option key={d}>{d}</option>)}</select></Field>
           <Field label="Dia de vencimento"><select className={inputCls} value={dueDay} onChange={(e) => setDueDay(Number(e.target.value))}>{days.map((d) => <option key={d}>{d}</option>)}</select></Field>
         </div>
-        <p className="px-1 text-[13px] text-ink2">Compras feitas a partir do dia de fechamento entram na fatura seguinte.{card && ' Alterar os dias recalcula em qual fatura cada compra cai.'}</p>
+        <p className="px-1 text-[13px] text-ink2">Compras feitas a partir do dia de fechamento entram na fatura seguinte.{card && ' Alterar os dias recalcula em qual fatura cada compra cai, exceto nas faturas que já têm pagamento.'}</p>
         {error && <p className="px-1 text-[14px] text-neg">{error}</p>}
       </div>
     </Sheet>

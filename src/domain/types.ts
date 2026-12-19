@@ -92,6 +92,11 @@ export interface Transaction extends BaseRecord {
   /** Ocorrência materializada de uma recorrência. */
   recurrenceId: string | null;
   occurrenceMonth: MonthKey | null;
+  /**
+   * Compras no cartão: fatura da 1ª parcela, fixada quando uma fatura dela é paga. Assim, mudar o
+   * fechamento do cartão não altera faturas já pagas. Ausente/null = calculada pela data da compra.
+   */
+  firstInvoiceMonth?: MonthKey | null;
 }
 
 export interface Recurrence extends BaseRecord {
@@ -107,6 +112,11 @@ export interface Recurrence extends BaseRecord {
   startMonth: MonthKey;
   endMonth: MonthKey | null;
   notes: string;
+  /**
+   * Série criada por "este e os próximos": id da série anterior. Só vale enquanto a anterior termina
+   * no mês imediatamente antes do início desta (evita duas séries após edições simultâneas).
+   */
+  splitFrom?: string | null;
 }
 
 export interface InvoicePayment extends BaseRecord {
@@ -160,6 +170,8 @@ export interface FinanceState {
   goals: Goal[];
   /** IDs de lançamentos excluídos (para ocorrências de recorrência não reaparecerem). */
   deletedTransactionIds: Set<string>;
+  /** Registros criados neste aparelho e ainda não confirmados pelo servidor. */
+  unsyncedIds?: Set<string>;
 }
 
 export const SETTINGS_ID = '00000000-0000-4000-8000-000000000001';
