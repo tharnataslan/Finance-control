@@ -186,12 +186,22 @@ export function Field({ label, children, hint }: { label: string; children: Reac
 export const inputCls = 'block min-h-12 w-full rounded-xl border border-line bg-surface px-3 outline-none focus:border-accent';
 
 /** Campo de valor em reais: digitar números preenche da direita (centavos), como em apps de banco. */
-export function MoneyInput({ value, onChange, autoFocus, large, label, allowNegative }: { value: number; onChange: (cents: number) => void; autoFocus?: boolean; large?: boolean; label: string; allowNegative?: boolean }) {
+export function MoneyInput({ value, onChange, autoFocus, large, label, allowNegative, caretEnd, className }: { value: number; onChange: (cents: number) => void; autoFocus?: boolean; large?: boolean; label: string; allowNegative?: boolean; caretEnd?: boolean; className?: string }) {
   const ref = useRef<HTMLInputElement>(null);
   const [neg, setNeg] = useState(value < 0);
   useEffect(() => {
-    if (autoFocus) setTimeout(() => ref.current?.focus(), 50);
-  }, [autoFocus]);
+    if (!autoFocus) return;
+    // Foco imediato (ainda dentro do toque) abre o teclado no iPhone; o atraso é só reserva.
+    if (caretEnd) ref.current?.focus({ preventScroll: true });
+    const t = setTimeout(() => ref.current?.focus({ preventScroll: true }), 50);
+    return () => clearTimeout(t);
+  }, [autoFocus, caretEnd]);
+  // caretEnd: cursor no fim, sem selecionar o campo (os dígitos entram pela direita). Um toque no
+  // meio do valor (iPhone) volta o cursor para o fim; seleções feitas pela pessoa são respeitadas.
+  const toEnd = (el: HTMLInputElement) => {
+    const n = el.value.length;
+    if (el.selectionStart === el.selectionEnd && el.selectionStart !== n) el.setSelectionRange(n, n);
+  };
   const abs = Math.abs(value);
   return (
     <div className="flex items-center gap-2">
@@ -211,14 +221,38 @@ export function MoneyInput({ value, onChange, autoFocus, large, label, allowNega
           const cents = Number(digits || '0');
           onChange((value < 0 || neg) && allowNegative ? -cents : cents);
         }}
-        onFocus={(e) => e.target.select()}
-        className={cx('num w-full bg-transparent outline-none', large ? 'text-[40px] font-semibold tracking-tight' : cx(inputCls, 'text-[17px]'))}
+        onFocus={(e) => {
+          if (!caretEnd) return e.target.select();
+          const n = e.target.value.length;
+          e.target.setSelectionRange(n, n);
+        }}
+        onSelect={caretEnd ? (e) => toEnd(e.currentTarget) : undefined}
+        className={cx('num w-full bg-transparent outline-none', large ? 'text-[40px] font-semibold tracking-tight' : cx(inputCls, 'text-[17px]'), className)}
       />
     </div>
   );
 }
 
-export function Sheet({ open, onClose, title, children, footer }: { open: boolean; onClose: () => void; title: string; children: ReactNode; footer?: ReactNode }) {
+/** Área visível acima do teclado virtual (iPhone): o teclado não reduz o `dvh`. */
+function useVisualViewport(enabled: boolean) {
+  const [vp, setVp] = useState<{ top: number; height: number } | null>(null);
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!enabled || !vv) return;
+    const on = () => setVp(window.innerHeight - vv.height > 80 ? { top: vv.offsetTop, height: vv.height } : null);
+    on();
+    vv.addEventListener('resize', on);
+    vv.addEventListener('scroll', on);
+    return () => {
+      vv.removeEventListener('resize', on);
+      vv.removeEventListener('scroll', on);
+    };
+  }, [enabled]);
+  return vp;
+}
+
+export function Sheet({ open, onClose, title, children, footer, keyboardAware }: { open: boolean; onClose: () => void; title: string; children: ReactNode; footer?: ReactNode; keyboardAware?: boolean }) {
+  const vp = useVisualViewport(open && !!keyboardAware);
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
@@ -231,9 +265,9 @@ export function Sheet({ open, onClose, title, children, footer }: { open: boolea
   }, [open, onClose]);
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center" role="dialog" aria-modal="true" aria-label={title}>
+    <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center" role="dialog" aria-modal="true" aria-label={title} style={vp ? { top: vp.top, height: vp.height, bottom: 'auto' } : undefined}>
       <div className="fade-in absolute inset-0 bg-black/30" onClick={onClose} />
-      <div className="sheet-in relative flex max-h-[92dvh] w-full max-w-lg flex-col rounded-t-3xl bg-bg sm:rounded-3xl">
+      <div className={cx('sheet-in relative flex w-full max-w-lg flex-col rounded-t-3xl bg-bg sm:rounded-3xl', vp ? 'max-h-[calc(100%-8px)]' : 'max-h-[92dvh]')}>
         <div className="flex items-center justify-between px-4 pb-2 pt-3">
           <h2 className="text-[17px] font-semibold">{title}</h2>
           <button onClick={onClose} className="flex h-9 w-9 items-center justify-center rounded-full bg-fill text-ink2" aria-label="Fechar">
