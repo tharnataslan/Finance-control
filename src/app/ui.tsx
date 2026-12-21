@@ -3,7 +3,8 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { currentMonth, type MonthKey } from '../lib/dates';
 import type { EffectiveTx } from '../domain/ledger';
 
-export type AddPreset = { kind?: 'income' | 'expense'; method?: 'cash' | 'card'; cardId?: string };
+/** Valores iniciais quando o formulário é aberto por uma ação específica (ex.: "Nova compra" no cartão). */
+export type AddPreset = { kind?: 'income' | 'expense'; method?: 'cash' | 'card'; cardId?: string; date?: string };
 export interface TxContext {
   installment?: number;
 }
