@@ -189,7 +189,7 @@ export function rankStocks(quotes: StockQuote[], macro: Macro): Ranked[] {
         ...(fin ? [] : [{ core: true, label: 'Dívida sob controle', why: 'Dívida alta aumenta o risco e consome o lucro quando o juro está alto.', actual: `${n(q.debtToEquity, 2)} vez o patrimônio`, target: 'até 1 vez', ok: q.debtToEquity <= 1 }]),
         { label: 'Receita cresce mais que a inflação', why: 'Crescimento real sustenta o lucro dos próximos anos.', actual: `${p(q.revenueGrowth5y)} ao ano em 5 anos`, target: `acima de ${p(macro.ipca12m)}`, ok: q.revenueGrowth5y > macro.ipca12m },
         { core: true, label: 'Lucro dentro do normal', why: 'Lucro muito acima da média costuma ser passageiro, no pico do ciclo.', actual: !known ? `P/L ${n(pl)}` : peak >= 5 ? `${p(peak, 0)} acima do normal` : 'dentro do normal de 5 anos', target: known ? 'até 25% acima' : 'P/L de 5 ou mais', ok: !oddEarnings && (known ? peak <= 25 : pl >= 5) },
-        { label: 'Fácil de comprar e vender', why: 'Com pouca negociação, é difícil sair sem perder no preço.', actual: `${bigMoney(q.liquidity)} por dia`, target: 'R$ 10 mi ou mais', ok: q.liquidity >= 10_000_000 },
+        { core: true, label: 'Fácil de comprar e vender', why: 'Com pouca negociação, é difícil sair sem perder no preço.', actual: `${bigMoney(q.liquidity)} por dia`, target: 'R$ 10 mi ou mais', ok: q.liquidity >= 10_000_000 },
       ];
 
       return {
@@ -291,9 +291,9 @@ export function rankFiis(quotes: FiiQuote[], macro: Macro): Ranked[] {
         { core: true, label: 'Aguenta perder renda', why: paper ? 'Um devedor pode atrasar. O preço ainda precisa valer a pena com um pouco menos de renda.' : 'Um inquilino grande pode sair. O preço ainda precisa valer a pena sem a renda de um imóvel médio.', actual: `valeria ${money(fairValue * (1 - shock))} com ${p(shock * 100, 0)} a menos`, target: `${money(q.price)} ou mais`, ok: fairValue * (1 - shock) >= q.price },
         ...(paper ? [] : [
           { core: true, label: 'Imóveis ocupados', why: 'Imóvel vazio não paga aluguel e ainda gera despesa.', actual: `${p(vacancy)} vagos`, target: 'até 10%', ok: vacancy <= 10 },
-          { label: 'Não depende de um imóvel só', why: 'Com vários imóveis, perder um inquilino pesa menos.', actual: `${q.properties} imóvel(is)`, target: '5 ou mais', ok: q.properties >= 5 },
+          { label: 'Não depende de um imóvel só', why: 'Com vários imóveis, perder um inquilino pesa menos.', actual: `${q.properties} ${q.properties === 1 ? 'imóvel' : 'imóveis'}`, target: '5 ou mais', ok: q.properties >= 5 },
         ]),
-        { label: 'Fácil de comprar e vender', why: 'Com pouca negociação, é difícil sair sem perder no preço.', actual: `${bigMoney(q.liquidity)} por dia`, target: 'R$ 1 mi ou mais', ok: q.liquidity >= 1_000_000 },
+        { core: true, label: 'Fácil de comprar e vender', why: 'Com pouca negociação, é difícil sair sem perder no preço.', actual: `${bigMoney(q.liquidity)} por dia`, target: 'R$ 1 mi ou mais', ok: q.liquidity >= 1_000_000 },
       ];
 
       return {

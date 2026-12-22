@@ -90,7 +90,7 @@ Os comunicados da CVM (90 dias) aparecem com data e link, mas não mudam a nota:
 ### Passar com folga
 
 Só é destaque quem cumpre todos os critérios marcados `core` em `rules.ts`, tem nota 65 ou mais e nenhum sinal
-recente ruim. Nas ações, o essencial é ROE acima do custo, preço abaixo do valor, dívida, lucro normal e valer a
+recente ruim. Nos dois tipos, precisa ser fácil de vender. Nas ações, o essencial é ROE acima do custo, preço abaixo do valor, dívida, lucro normal e valer a
 pena com lucro 30% menor. Nos FIIs: renda, distribuição, P/VP, ocupação e valer a pena sem um imóvel médio (papéis:
 10% menos renda). Se ninguém passa, a tela diz isso e mostra quem tem menos pendências. Até 4 ativos fora do
 topo que cumprem o essencial também são pesquisados.

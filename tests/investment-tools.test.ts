@@ -119,6 +119,10 @@ describe('passar com folga', () => {
     expect(blockers(item('A', 90, [check(true)], bad))).toEqual(['Lucro caiu.']);
     expect(blockers(item('A', 50, [check(true)]))).toHaveLength(1);
   });
+  it('fundo difícil de vender não passa com folga', () => {
+    const [r] = rankFiis([{ ticker: 'AAAA11', segment: 'Logística', price: 100, ffoYield: 14, dy: 14, pvp: 0.8, marketValue: 2e9, liquidity: 8e5, properties: 20, capRate: 9, vacancy: 0 }], macro);
+    expect(blockers(r)).toEqual([expect.stringMatching(/fácil de comprar e vender/)]);
+  });
   it('fundo com poucos imóveis precisa valer a pena sem um deles', () => {
     const fii = (properties: number) => rankFiis([{ ticker: 'AAAA11', segment: 'Logística', price: 100, ffoYield: 11, dy: 11, pvp: 0.9, marketValue: 2e9, liquidity: 5e6, properties, capRate: 9, vacancy: 3 }], macro)[0].checks.find((c) => c.label === 'Aguenta perder renda')!.ok;
     expect([fii(20), fii(3)]).toEqual([true, false]);
