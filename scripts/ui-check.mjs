@@ -30,8 +30,17 @@ mkdirSync(`${ROOT}ui-shots`, { recursive: true });
 execSync(`bash ${ROOT}scripts/db-up.sh`, { stdio: 'inherit' });
 const env = { ...process.env, VITE_E2E_REST: 'http://localhost:54330', VITE_E2E_TOKEN: TOKEN, VITE_E2E_USER: USER };
 execSync('npx vite build --mode e2e --outDir dist-e2e', { cwd: ROOT, env, stdio: 'ignore' });
-const server = spawn('npx', ['vite', 'preview', '--outDir', 'dist-e2e', '--port', String(PORT), '--strictPort'], { cwd: ROOT, env, stdio: 'ignore' });
+const server = spawn(`${ROOT}node_modules/.bin/vite`, ['preview', '--outDir', 'dist-e2e', '--port', String(PORT), '--strictPort'], { cwd: ROOT, env, stdio: 'ignore' });
 await new Promise((r) => setTimeout(r, 2500));
+
+// Resultado da busca de investimentos gerado pelo código real do servidor, com fontes falsas.
+// Depois do build: criar o servidor do Vite muda NODE_ENV para development neste processo.
+const { createServer } = await import('vite');
+const loader = await createServer({ root: ROOT, server: { middlewareMode: true, ws: false }, appType: 'custom', logLevel: 'error' });
+const { scan } = await loader.ssrLoadModule('/server/market.ts');
+const { fakeMarket } = await loader.ssrLoadModule('/tests/marketFixtures.ts');
+const SCAN = await scan(fakeMarket(), new Date('2026-12-22T15:00:00Z'));
+await loader.close();
 
 const browser = await chromium.launch();
 let exitCode = 0;
@@ -182,6 +191,62 @@ try {
     await shot(A, name);
   }
   ok('Sem rolagem horizontal em 11 telas (iPhone 13)', allFit);
+
+  // Investimentos: buscar, detalhar, reabrir offline e falha da fonte sem perder a última lista
+  await A.evaluate((body) => {
+    const real = window.fetch;
+    window.__marketDown = false;
+    window.fetch = (input, init) => (String(input) === '/api/investimentos'
+      ? Promise.resolve(window.__marketDown ? Response.json({ error: 'As fontes de dados não responderam.' }, { status: 502 }) : Response.json(body))
+      : String(input).startsWith('/api/noticias?') ? Promise.resolve(Response.json({ fetchedAt: body.generatedAt, items: Object.fromEntries(new URL(String(input), location.href).searchParams.get('ativos').split('|').map((x) => x.split(':')[0]).map((id) => [id, [{ title: `Lucro de ${id} cai 12% no trimestre`, url: 'https://example.com/n', source: 'example.com', date: '2026-12-20', topic: 'resultado pior' }]])) }))
+      : real(input, init));
+  }, SCAN);
+  await A.click('nav >> text=Investimentos');
+  ok('Investimentos: abre vazio, sem buscar nada sozinho', await A.waitForSelector('text=/Toque em .Atualizar./').then(() => true, () => false));
+  await A.click('button:has-text("Atualizar")');
+  await A.waitForSelector('text=/Atualizado em/');
+  ok('Investimentos: ranking de ações com data e fonte', await A.locator('text=/Fonte: Fundamentus/').isVisible() && (await A.locator('main [aria-label^="Nota "]').count()) === 10);
+  await shot(A, '23-investimentos-acoes');
+  ok('Investimentos: topo mostra o melhor de cada tipo', (await A.locator('section:has(h2:has-text("Melhores opções agora")) button').count()) === 3);
+  await A.locator('section:has(h2:has-text("Melhores opções agora")) button').first().click();
+  ok('Investimentos: destaque explica o porquê, os critérios, a situação recente e os outros', (await Promise.all([/Por que (é o destaque|chegou mais perto)/, 'Critérios de um bom investimento', 'Situação recente', 'Por que não os outros finalistas'].map((t) => A.locator(`${dlg} h2`).filter({ hasText: t }).count()))).every((c) => c === 1));
+  ok('Investimentos: notícias com fonte, data, link e alerta', await A.locator(`${dlg} a[href="https://example.com/n"]`).filter({ hasText: 'Para ler: resultado pior' }).filter({ hasText: 'example.com, 20/12/2026' }).isVisible());
+  ok('Investimentos: mostra a situação da pessoa para investir', (await Promise.all(['Sobra por mês', 'Livre para investir hoje', 'Já investido'].map((t) => A.locator(`section:has(h2:has-text("Para o seu bolso")) >> text=${t}`).count()))).every((c) => c === 1));
+  const viewport = A.viewportSize();
+  await A.setViewportSize({ width: viewport.width, height: 2600 });
+  await A.waitForTimeout(400);
+  await A.screenshot({ path: `${ROOT}ui-shots/24b-investimentos-destaque.png` });
+  await A.setViewportSize(viewport);
+  await A.click('button[aria-label="Fechar"]');
+  await A.locator('main button:has([aria-label^="Nota "])').first().click();
+  ok('Investimentos: detalhe mostra a composição da nota', (await A.locator(`${dlg} >> text=Valor estimado x preço`).count()) === 1);
+  await A.waitForTimeout(300);
+  await A.screenshot({ path: `${ROOT}ui-shots/24-investimentos-detalhe.png` });
+  await A.click('button[aria-label="Fechar"]');
+  let investFit = await noHScroll(A);
+  for (const [t, name] of [['FIIs', '25-investimentos-fiis'], ['Renda fixa', '26-investimentos-renda-fixa']]) {
+    await A.click(`button[role="radio"]:has-text("${t}")`);
+    await A.waitForTimeout(200);
+    investFit = (await noHScroll(A)) && investFit;
+    await shot(A, name);
+  }
+  const offer = A.locator('section:has(h2:has-text("Comparar CDB, LCI ou LCA"))');
+  await offer.locator('input[inputmode="decimal"]').fill('115');
+  ok('Investimentos: compara a oferta do banco com o Tesouro', await offer.locator('text=/Vale a pena/').isVisible());
+  await offer.locator('input[inputmode="decimal"]').fill('80');
+  ok('Investimentos: oferta fraca mostra a taxa que valeria a pena', await offer.locator('text=Para valer a pena').isVisible());
+  investFit = (await noHScroll(A)) && investFit;
+  await shot(A, '27-investimentos-oferta');
+  ok('Investimentos: sem rolagem horizontal nas 3 listas', investFit);
+  await A.evaluate(() => { window.__marketDown = true; });
+  await A.click('button:has-text("Atualizar")');
+  ok('Investimentos: falha da fonte avisa e mantém a última lista', await A.waitForSelector('div[role="alert"]').then(() => true, () => false) && await A.locator('text=/Atualizado em/').isVisible());
+  await ctxA.setOffline(true);
+  await A.reload();
+  ok('Investimentos: última lista abre offline', await A.waitForSelector('text=/Atualizado em/', { timeout: 10000 }).then(() => true, () => false));
+  await ctxA.setOffline(false);
+  await A.evaluate(() => window.dispatchEvent(new Event('online')));
+  await syncIdle(A).catch(() => {});
 
   // Conflito: B offline edita o mesmo valor que A
   await B.goto(`${APP}/#/movimentacoes`);

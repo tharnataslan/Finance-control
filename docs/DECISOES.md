@@ -71,3 +71,13 @@ e sustentável.
     - receita nova começa "a receber"; data futura nunca nasce paga/recebida;
     - resgate acima do investido é bloqueado no formulário e, se existir, descontado do patrimônio
       líquido com aviso (não é apagado nem recusado na restauração, para não perder dados antigos).
+27. **Aba Investimentos (dez/2026)**: triagem de ações, FIIs e Tesouro Direto com regras fixas
+    (docs/INVESTIMENTOS.md). A busca roda na função `api/investimentos.ts` da Vercel, só quando a
+    pessoa toca em "Atualizar". O último resultado fica no IndexedDB do aparelho (tabela `meta`):
+    não há mudança no Supabase, nem nos lançamentos, no patrimônio ou no backup.
+28. **Destaques de investimento (dez/2026)**: o topo da aba indica uma ação, um FII e um título. O
+    primeiro do ranking só é indicado se a situação recente confirmar (último trimestre, preço em 12
+    meses). Tudo por regra e com fonte; resumo por IA fica de fora até haver aprovação do custo.
+29. **Passar com folga (dez/2026)**: se nenhuma ação ou fundo cumpre todo o essencial, o app diz isso em vez
+    de eleger um. A aba lê os lançamentos no aparelho para dizer quanto dá para investir, sem gravar nada, e
+    compara CDB, LCI e LCA pela taxa digitada, porque não há fonte gratuita dessas taxas.

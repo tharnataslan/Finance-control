@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { BarChart2, Home as HomeIcon, Menu, Plus, ArrowLeftRight } from 'lucide-react';
+import { BarChart2, Home as HomeIcon, Menu, Plus, ArrowLeftRight, TrendingUp } from 'lucide-react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { useAuth } from './app/auth';
 import { DataProvider, useStore } from './app/store';
@@ -11,6 +11,7 @@ import { Home } from './screens/Home';
 import { Movements } from './screens/Movements';
 import { CardDetail } from './screens/CardDetail';
 import { Planning } from './screens/Planning';
+import { Investments } from './screens/Investments';
 import { More } from './screens/More';
 import { Login, NotConfigured } from './screens/Login';
 import { QuickAddSheet } from './components/TxForm';
@@ -39,6 +40,7 @@ const TABS = [
   { id: 'inicio', label: 'Início', icon: HomeIcon },
   { id: 'movimentacoes', label: 'Movimentações', icon: ArrowLeftRight },
   { id: 'planejamento', label: 'Planejamento', icon: BarChart2 },
+  { id: 'investimentos', label: 'Investimentos', icon: TrendingUp },
   { id: 'mais', label: 'Mais', icon: Menu },
 ];
 
@@ -52,6 +54,7 @@ function Shell() {
     case 'movimentacoes': screen = <Movements />; break;
     case 'cartao': screen = <CardDetail />; break;
     case 'planejamento': screen = <Planning />; break;
+    case 'investimentos': screen = <Investments />; break;
     case 'mais': screen = <More />; break;
     default: screen = <Home />;
   }
