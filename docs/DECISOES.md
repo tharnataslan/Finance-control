@@ -71,3 +71,7 @@ e sustentável.
     - receita nova começa "a receber"; data futura nunca nasce paga/recebida;
     - resgate acima do investido é bloqueado no formulário e, se existir, descontado do patrimônio
       líquido com aviso (não é apagado nem recusado na restauração, para não perder dados antigos).
+27. **Aba Investimentos (dez/2026)**: triagem de ações, FIIs e Tesouro Direto com regras fixas
+    (docs/INVESTIMENTOS.md). A busca roda na função `api/investimentos.ts` da Vercel, só quando a
+    pessoa toca em "Atualizar". O último resultado fica no IndexedDB do aparelho (tabela `meta`):
+    não há mudança no Supabase, nem nos lançamentos, no patrimônio ou no backup.

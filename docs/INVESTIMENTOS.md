@@ -1,0 +1,60 @@
+# Aba Investimentos
+
+Triagem automática para estudo, com ideias de *Investment Valuation*, de Aswath Damodaran.
+**Não é recomendação de compra.** Notas e textos saem de contas sobre dados públicos, sem IA.
+
+## Como funciona
+
+1. "Atualizar" chama `GET /api/investimentos` (função na Vercel, região de São Paulo).
+2. `server/market.ts` busca as fontes, `src/domain/valuation/parse.ts` lê e `rules.ts` calcula.
+3. O app guarda o resultado no aparelho. Cada celular tem a própria cópia, que abre sem internet.
+
+Se uma fonte falha, a lista dela mantém a última versão, com a data antiga, e aparece um aviso. Se a
+tabela da fonte mudar de formato, a leitura falha em vez de usar a coluna errada. Sem a Selic, nada é
+calculado. O servidor reaproveita um resultado completo por até 10 minutos.
+
+## Fontes (gratuitas, sem chave)
+
+| Dado | Fonte | Observação |
+| --- | --- | --- |
+| Ações e FIIs | Fundamentus | Site de terceiros, sem API oficial: pode mudar ou bloquear o acesso. Cotação com atraso. |
+| Selic e IPCA | Banco Central (SGS 432 e 13522) | Oficial |
+| Inflação esperada | Banco Central (Focus, 12 meses) | Oficial. Reserva: IPCA de 12 meses |
+| Títulos públicos | Tesouro Transparente | Oficial, atualizado em dias úteis |
+
+Não há fonte pública gratuita com taxas de CDB, LCI e LCA. Se o Fundamentus deixar de funcionar, a
+alternativa é uma API paga, como a brapi.dev: em dez/2026 o plano gratuito dela não traz indicadores.
+
+## Regras
+
+As premissas ficam em `ASSUMPTIONS` (`rules.ts`). São escolhas deste app, não números do livro.
+
+**Ações** (lucro positivo, patrimônio positivo, R$ 1 milhão ou mais negociados por dia; só o papel
+mais negociado de cada empresa):
+
+- *Valor estimado x preço, 35%.* Fluxo do acionista em dois estágios. Crescimento = ROE × lucro
+  retido, até 15% ao ano por 5 anos. Caixa distribuível = lucro × (1 − g/ROE). Depois, crescimento de
+  inflação esperada + 1 ponto, até 5%, com retorno igual ao custo de capital. Desconto = juro longo
+  do Tesouro + beta × 5 pontos. O beta parte de 0,8 e sobe com a dívida; bancos usam 1.
+- *Preço relativo, 30%.* Posição em P/L, em EV/EBITDA e no P/VP descontado o efeito do ROE (regressão).
+- *Qualidade, 25%.* ROE menos custo de capital, ROIC, dívida, margem EBIT, crescimento da receita.
+- *Dividendos, 10%.* Contam até 8% ao ano.
+- P/L abaixo de 3 ou margem líquida acima de 60% indicam lucro atípico e limitam a nota de preço.
+
+**FIIs** (R$ 300 mil ou mais por dia):
+
+- *Renda x juro longo, 40%.* Renda = o menor entre distribuído e gerado (FFO). Exigência: juro real
+  longo + 2 pontos para imóveis; juro nominal longo + 1,5 ponto para fundos sem imóveis.
+- *P/VP, 25%; carteira, 25%* (tamanho, vacância, nº de imóveis, FFO); *liquidez, 10%.*
+- Rendimento acima de 18% ou P/VP abaixo de 0,5 limita a nota.
+
+**Tesouro Direto:**
+
+- *Retorno líquido x Selic, 45%; ganho real, 30%; estabilidade até o vencimento, 25%.*
+- Desconta IR regressivo e custódia de 0,2% ao ano. Supõe Selic e inflação paradas no nível atual e
+  trata os títulos com juros semestrais como se o imposto fosse cobrado só no fim.
+
+## Limites do modelo
+
+Usa o lucro de 12 meses e as mesmas premissas para todas as empresas. Não conhece notícias,
+governança, contratos dos fundos nem ciclos de setor. Notas de tipos diferentes não são comparáveis.
