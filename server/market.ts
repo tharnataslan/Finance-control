@@ -4,6 +4,9 @@
  */
 import { parseFiis, parseStocks, treasuryReader } from '../src/domain/valuation/parse.js';
 import { longRates, rankBonds, rankFiis, rankStocks } from '../src/domain/valuation/rules.js';
+import { pickBond } from '../src/domain/valuation/highlights.js';
+import { get, html, type Fetch } from './http.js';
+import { research } from './research.js';
 import type { BondQuote, InvestmentScan, Macro } from '../src/domain/valuation/types.js';
 
 export const SOURCES = {
@@ -14,21 +17,6 @@ export const SOURCES = {
   focus: "https://olinda.bcb.gov.br/olinda/servico/Expectativas/versao/v1/odata/ExpectativasMercadoInflacao12Meses?$top=1&$filter=Indicador%20eq%20'IPCA'%20and%20Suavizada%20eq%20'S'%20and%20baseCalculo%20eq%200&$orderby=Data%20desc&$format=json&$select=Data,Mediana",
   treasury: 'https://www.tesourotransparente.gov.br/ckan/dataset/df56aa42-484a-4a59-8184-7676580c81e3/resource/796d2059-14e9-44e3-80c9-2d9e30b405c1/download/precotaxatesourodireto.csv',
 };
-
-type Fetch = typeof fetch;
-
-async function get(f: Fetch, url: string, timeoutMs: number): Promise<Response> {
-  const res = await f(url, {
-    signal: AbortSignal.timeout(timeoutMs),
-    headers: { 'User-Agent': 'Mozilla/5.0 (compatible; personal-finance-app)', 'Accept-Language': 'pt-BR,pt;q=0.9' },
-  });
-  if (!res.ok) throw new Error(`${new URL(url).hostname} respondeu ${res.status}`);
-  return res;
-}
-
-async function html(f: Fetch, url: string) {
-  return new TextDecoder('latin1').decode(await (await get(f, url, 20_000)).arrayBuffer());
-}
 
 async function bcbSeries(f: Fetch, url: string): Promise<number> {
   const rows = (await (await get(f, url, 12_000)).json()) as { valor?: string }[];
@@ -100,14 +88,16 @@ export async function scan(f: Fetch = fetch, now = new Date()): Promise<Investme
     longRateSource: long ? 'tesouro' : 'selic',
   };
 
-  const result: InvestmentScan = { version: 1, generatedAt, macro, rankings: {}, warnings };
-  const base = { fetchedAt: generatedAt, referenceDate: null };
+  const result: InvestmentScan = { version: 2, generatedAt, macro, rankings: {}, warnings };
+  const base = { fetchedAt: generatedAt, referenceDate: null, highlight: null };
   if (stocks.status === 'fulfilled') result.rankings.acoes = { ...base, source: 'Fundamentus', items: rankStocks(stocks.value, macro), considered: stocks.value.length };
   else warnings.push('Ações: a fonte (Fundamentus) não respondeu.');
   if (fiis.status === 'fulfilled') result.rankings.fiis = { ...base, source: 'Fundamentus', items: rankFiis(fiis.value, macro), considered: fiis.value.length };
   else warnings.push('Fundos imobiliários: a fonte (Fundamentus) não respondeu.');
   if (bonds.status === 'fulfilled') {
-    result.rankings['renda-fixa'] = { ...base, source: 'Tesouro Transparente', referenceDate: bonds.value.referenceDate, items: rankBonds(bonds.value.bonds, macro, today), considered: bonds.value.bonds.length };
+    const items = rankBonds(bonds.value.bonds, macro, today);
+    result.rankings['renda-fixa'] = { ...base, source: 'Tesouro Transparente', referenceDate: bonds.value.referenceDate, items, highlight: pickBond(items), considered: bonds.value.bonds.length };
   } else warnings.push('Renda fixa: o Tesouro não respondeu.');
+  await research(f, result, now);
   return result;
 }

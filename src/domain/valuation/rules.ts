@@ -3,7 +3,7 @@
  * Tudo aqui é conta determinística sobre dados públicos: mesma entrada, mesmo resultado.
  * As premissas estão em ASSUMPTIONS e explicadas em docs/INVESTIMENTOS.md.
  */
-import type { BondQuote, FiiQuote, Macro, Part, Ranked, StockQuote } from './types.js';
+import type { BondQuote, Check, FiiQuote, Macro, Part, Ranked, StockQuote } from './types.js';
 
 export const ASSUMPTIONS = {
   /** Prêmio exigido por ações acima do juro longo. O juro longo brasileiro já embute o risco do país. */
@@ -34,8 +34,8 @@ const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v
 const scale = (v: number, bad: number, good: number) => clamp(((v - bad) / (good - bad)) * 100, 0, 100);
 const avg = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
 
-const n = (v: number, d = 1) => v.toLocaleString('pt-BR', { minimumFractionDigits: d, maximumFractionDigits: d });
-const p = (v: number, d = 1) => `${n(v, d)}%`;
+export const n = (v: number, d = 1) => v.toLocaleString('pt-BR', { minimumFractionDigits: d, maximumFractionDigits: d });
+export const p = (v: number, d = 1) => `${n(v, d)}%`;
 const money = (v: number) => `R$ ${n(v, 2)}`;
 const bigMoney = (v: number) => (v >= 1e9 ? `R$ ${n(v / 1e9)} bi` : v >= 1e6 ? `R$ ${n(v / 1e6)} mi` : `R$ ${n(v / 1e3, 0)} mil`);
 
@@ -163,7 +163,18 @@ export function rankStocks(quotes: StockQuote[], macro: Macro): Ranked[] {
       if (!fin && q.debtToEquity > 1.5) cautions.push(`Dívida de ${n(q.debtToEquity)} vez(es) o patrimônio.`);
       if (q.revenueGrowth5y < 0) cautions.push(`Receita encolheu ${p(-q.revenueGrowth5y)} ao ano em 5 anos.`);
 
+      const checks: Check[] = [
+        { label: 'Rende mais do que custa', why: 'Uma empresa só cria valor quando o retorno sobre o patrimônio (ROE) passa do retorno que o investidor exige.', actual: `ROE ${p(roe)}`, target: `acima de ${p(iv.ke)}`, ok: roe > iv.ke },
+        { label: 'Preço abaixo do valor', why: 'Comprar abaixo do valor estimado dá margem para erro na conta.', actual: money(q.price), target: `abaixo de ${money(iv.value)}`, ok: upside > 0 },
+        { label: 'Barata para o que rende', why: 'P/VP baixo só é bom quando o ROE não é baixo também. Aqui a comparação já desconta isso.', actual: `P/VP ${n(q.pvp, 2)}`, target: `até ${n(expectedPvp, 2)}`, ok: q.pvp <= expectedPvp },
+        ...(fin ? [] : [{ label: 'Dívida sob controle', why: 'Dívida alta aumenta o risco e consome o lucro quando o juro está alto.', actual: `${n(q.debtToEquity, 2)} vez o patrimônio`, target: 'até 1 vez', ok: q.debtToEquity <= 1 }]),
+        { label: 'Receita cresce mais que a inflação', why: 'Crescimento real sustenta o lucro dos próximos anos.', actual: `${p(q.revenueGrowth5y)} ao ano em 5 anos`, target: `acima de ${p(macro.ipca12m)}`, ok: q.revenueGrowth5y > macro.ipca12m },
+        { label: 'Lucro dentro do normal', why: 'P/L muito baixo costuma ser lucro passageiro, no pico do ciclo.', actual: `P/L ${n(q.pl)}`, target: 'P/L de 5 ou mais', ok: q.pl >= 5 && !oddEarnings },
+        { label: 'Fácil de comprar e vender', why: 'Com pouca negociação, é difícil sair sem perder no preço.', actual: `${bigMoney(q.liquidity)} por dia`, target: 'R$ 10 mi ou mais', ok: q.liquidity >= 10_000_000 },
+      ];
+
       return {
+        checks,
         id: q.ticker, title: q.ticker, subtitle: `P/L ${n(q.pl)} · DY ${p(q.dy)}`,
         score: total(parts), parts, reasons, cautions, price: q.price, fairValue: iv.value, upside,
         metrics: [
@@ -233,7 +244,19 @@ export function rankFiis(quotes: FiiQuote[], macro: Macro): Ranked[] {
       if (trap) cautions.push('Rendimento ou desconto fora do normal costuma indicar problema na carteira, por isso a nota foi limitada.');
       if (paper) cautions.push('Sem imóveis informados na fonte: tratado como fundo de papel, em que parte da renda só repõe a inflação.');
 
+      const checks: Check[] = [
+        { label: 'Renda paga o risco', why: 'O fundo precisa render mais que um título do Tesouro, que não tem risco de imóvel nem de inquilino.', actual: `${p(income)} ao ano`, target: `acima de ${p(required)}${paper ? '' : ' mais inflação'}`, ok: income >= required },
+        ...(q.ffoYield > 0 ? [{ label: 'Distribui só o que gera', why: 'Se paga mais do que gera, o rendimento atual não se mantém.', actual: `paga ${p(q.dy)}, gera ${p(q.ffoYield)}`, target: 'gerar pelo menos o que paga', ok: !ffoGap }] : []),
+        { label: 'Preço até o valor patrimonial', why: 'P/VP abaixo de 1 é comprar os bens com desconto. Abaixo de 0,5 costuma ser sinal de problema.', actual: `P/VP ${n(q.pvp, 2)}`, target: 'de 0,50 a 1,00', ok: q.pvp >= 0.5 && q.pvp <= 1 },
+        ...(paper ? [] : [
+          { label: 'Imóveis ocupados', why: 'Imóvel vazio não paga aluguel e ainda gera despesa.', actual: `${p(vacancy)} vagos`, target: 'até 10%', ok: vacancy <= 10 },
+          { label: 'Não depende de um imóvel só', why: 'Com vários imóveis, perder um inquilino pesa menos.', actual: `${q.properties} imóvel(is)`, target: '5 ou mais', ok: q.properties >= 5 },
+        ]),
+        { label: 'Fácil de comprar e vender', why: 'Com pouca negociação, é difícil sair sem perder no preço.', actual: `${bigMoney(q.liquidity)} por dia`, target: 'R$ 1 mi ou mais', ok: q.liquidity >= 1_000_000 },
+      ];
+
       return {
+        checks,
         id: q.ticker, title: q.ticker, subtitle: `DY ${p(q.dy)} · ${q.segment}`,
         score: total(parts), parts, reasons, cautions, price: q.price, fairValue, upside,
         metrics: [
@@ -299,7 +322,15 @@ export function rankBonds(quotes: BondQuote[], macro: Macro, today: string): Ran
         if (swing > 4) cautions.push(`Vendido antes do prazo, pode dar prejuízo: se o juro subir 1 ponto, o preço cai perto de ${n(swing, 0)}%.`);
       }
       const rateLabel = q.kind === 'selic' ? `Selic + ${p(q.rate, 2)}` : q.kind === 'ipca' ? `IPCA + ${p(q.rate, 2)}` : p(q.rate, 2);
+      const checks: Check[] = [
+        { label: 'Ganha bem da inflação', why: 'É o que sobra de verdade no poder de compra, já sem imposto e custódia.', actual: `${p(realNet)} ao ano`, target: '4% ou mais', ok: realNet >= 4 },
+        { label: 'Compete com a Selic', why: 'O Tesouro Selic é a opção de menor risco. Sair dele precisa valer a pena.', actual: `${p(net)} líquidos`, target: `perto de ${p(selicNet)} ou mais`, ok: spread >= -0.5 },
+        { label: 'Preço oscila pouco antes do prazo', why: 'Importa se você puder precisar do dinheiro antes do vencimento.', actual: swing ? `cerca de ${n(swing, 0)}% a cada ponto de juro` : 'quase não oscila', target: 'até 4%', ok: swing <= 4 },
+        { label: 'Protege de surpresas', why: 'Prefixado perde se a inflação disparar. Selic e IPCA+ acompanham o cenário.', actual: q.kind === 'prefixado' ? 'taxa travada' : q.kind === 'ipca' ? 'acompanha a inflação' : 'acompanha os juros', target: 'corrigido pelo juro ou pela inflação', ok: q.kind !== 'prefixado' },
+      ];
+
       return {
+        checks,
         id: `${q.kind}-${q.coupons ? 'juros-' : ''}${q.maturity}`, title: q.name.replace(' com Juros Semestrais', ''), subtitle: `${rateLabel} ao ano${q.coupons ? ' · juros semestrais' : ''}`,
         score: total(parts), parts, reasons, cautions, price: q.unitPrice, fairValue: null, upside: null,
         metrics: [

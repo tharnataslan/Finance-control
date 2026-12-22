@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { scan } from '../server/market';
+import { unzip } from '../server/zip';
 import { mergeScan } from '../src/app/investments';
-import { parseFiis, parseNumberBR, parseStocks, treasuryReader } from '../src/domain/valuation/parse';
+import { finalScore, pace, pickHighlight, readResearch } from '../src/domain/valuation/highlights';
+import { parseDetail, parseFiis, parseNumberBR, parseStocks, treasuryReader } from '../src/domain/valuation/parse';
 import { costOfEquity, incomeTaxRate, intrinsicValue, netAnnualReturn, rankFiis, rankStocks, regression } from '../src/domain/valuation/rules';
 import type { FiiQuote, Macro, StockQuote } from '../src/domain/valuation/types';
-import { fakeMarket, fiisHtml, stocksHtml, treasuryCsv } from './marketFixtures';
+import { detailHtml, fakeMarket, fiisHtml, stocksHtml, treasuryCsv, zip } from './marketFixtures';
 
 const NOW = new Date('2026-12-22T15:00:00Z');
 const macro: Macro = { selic: 14, ipca12m: 4.4, expectedInflation: 4, inflationSource: 'focus', longNominalRate: 13, longRealRate: 7, longRateSource: 'tesouro' };
@@ -137,5 +139,62 @@ describe('busca completa', () => {
     const merged = mergeScan(old, await scan(fakeMarket(['stocks']), NOW));
     expect(merged.rankings.acoes!.fetchedAt).toBe('2026-12-20T15:00:00.000Z');
     expect(merged.rankings.fiis!.fetchedAt).toBe(NOW.toISOString());
+  });
+});
+
+describe('pesquisa recente e destaques', () => {
+  const page = (o: Partial<Record<'lucro' | 'ano' | 'balanco', string>> = {}) => parseDetail(detailHtml([
+    ['Papel', 'AAAA3', 'Cotação', '10,00'], ['Empresa', 'AAAA ON NM', 'Data últ cot', '21/12/2026'], ['Setor', 'Bancos', 'Últ balanço processado', o.balanco ?? '30/09/2026'],
+    ['12 meses', o.ano ?? '15,00%', 'P/L', '8'], ['Receita Líquida', '1.000.000.000', 'Receita Líquida', '260.000.000'], ['Lucro Líquido', '100.000.000', 'Lucro Líquido', o.lucro ?? '30.000.000'],
+  ]));
+  const read = (o = {}) => readResearch('acoes', 'AAAA3', page(o), 'https://x', '2026-12-22');
+
+  it('ritmo do trimestre contra 12 meses; prejuízo no ano não gera percentual sem sentido', () => {
+    expect(pace(100, 20)).toBeCloseTo(-20);
+    expect(pace(-50, 20)).toBeNull();
+    expect(pace(null, 20)).toBeNull();
+  });
+  it('melhora vira promissor; queda forte de lucro ou preço, ou balanço velho, vira atenção', () => {
+    expect(read()).toMatchObject({ name: 'AAAA ON NM', sector: 'Bancos', outlook: 'promissor' });
+    expect(read({ lucro: '10.000.000' }).outlook).toBe('atencao');
+    expect(read({ ano: '-69,01%' }).outlook).toBe('atencao');
+    expect(read({ balanco: '30/09/2025' }).outlook).toBe('atencao');
+    for (const f of read().facts) expect(f).toMatchObject({ source: 'Fundamentus', date: expect.stringMatching(/^\d{4}-\d\d-\d\d$/) });
+  });
+  it('página em outro formato é recusada', () => expect(() => parseDetail('<html>bloqueado</html>')).toThrow());
+  it('lê o ZIP da CVM e recusa arquivo inválido', () => {
+    expect(unzip(zip('a.csv', 'ação;1'), (n) => n === 'a.csv').toString('latin1')).toBe('ação;1');
+    expect(() => unzip(Buffer.from('<html>'), () => true)).toThrow(/ZIP/);
+  });
+  it('primeiro do ranking em queda perde o destaque, com a explicação', async () => {
+    const s = await scan(fakeMarket(), NOW);
+    const { items, highlight } = s.rankings.acoes!;
+    expect(items[0].id).toBe('BOAA3');
+    expect(items[0].research!.outlook).toBe('atencao');
+    expect(highlight!.id).not.toBe('BOAA3');
+    expect(highlight!.why[0]).toMatch(/BOAA3 tem nota maior.*caiu 69%/);
+    expect(items[0].research!.filings).toEqual([{ text: 'Fato Relevante: Revisão das projeções', tone: 'neutral', source: 'CVM', date: '2026-12-01', url: 'https://www.rad.cvm.gov.br/ENET/x?1' }]);
+    const finalists = items.filter((r) => r.research);
+    expect(finalists).toHaveLength(10);
+    const winner = items.find((r) => r.id === highlight!.id)!;
+    expect(finalists.filter((r) => r.research!.outlook !== 'atencao').every((r) => finalScore(r) <= finalScore(winner))).toBe(true);
+  });
+  it('sem pesquisa não há destaque; sem CVM o destaque continua, com aviso', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const a = await scan(fakeMarket(['detail']), NOW);
+    expect(a.rankings.acoes!.highlight).toBeNull();
+    expect(a.warnings.join()).toMatch(/18 finalista/);
+    const b = await scan(fakeMarket(['cvm']), NOW);
+    expect(b.rankings.acoes!.highlight).not.toBeNull();
+    expect(b.warnings.join()).toMatch(/CVM/);
+  });
+  it('se todos os finalistas estão mal, o destaque diz isso', () => {
+    const items = rankStocks([stock(), stock({ ticker: 'BBBB3', pl: 12 })], macro).map((r) => ({ ...r, research: read({ ano: '-60,00%' }) }));
+    expect(pickHighlight(items)!.headline).toMatch(/Vale esperar/);
+  });
+  it('renda fixa: destaque e opções por objetivo', async () => {
+    const h = (await scan(fakeMarket(), NOW)).rankings['renda-fixa']!.highlight!;
+    expect(h.id).toMatch(/^selic/);
+    expect(h.others.map((o) => o.id.split('-')[0])).toEqual(['prefixado', 'ipca']);
   });
 });

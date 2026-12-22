@@ -75,3 +75,6 @@ e sustentável.
     (docs/INVESTIMENTOS.md). A busca roda na função `api/investimentos.ts` da Vercel, só quando a
     pessoa toca em "Atualizar". O último resultado fica no IndexedDB do aparelho (tabela `meta`):
     não há mudança no Supabase, nem nos lançamentos, no patrimônio ou no backup.
+28. **Destaques de investimento (dez/2026)**: o topo da aba indica uma ação, um FII e um título. O
+    primeiro do ranking só é indicado se a situação recente confirmar (último trimestre, preço em 12
+    meses). Tudo por regra e com fonte; resumo por IA fica de fora até haver aprovação do custo.

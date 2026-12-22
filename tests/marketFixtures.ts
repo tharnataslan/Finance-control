@@ -1,5 +1,7 @@
 /** Páginas falsas no mesmo formato das fontes reais (números fictícios). */
+import { deflateRawSync } from 'node:zlib';
 import { SOURCES } from '../server/market';
+import { cvmUrl, detailUrl } from '../server/research';
 
 const STOCK_HEAD = ['Papel', 'Cotação', 'P/L', 'P/VP', 'PSR', 'Div.Yield', 'P/Ativo', 'P/Cap.Giro', 'P/EBIT', 'P/Ativ Circ.Liq', 'EV/EBIT', 'EV/EBITDA', 'Mrg Bruta', 'Mrg Ebit', 'Mrg. Líq.', 'Liq. Corr.', 'ROIC', 'ROE', 'Liq.2meses', 'Patrim. Líq', 'Dív.Líq/ Patrim.', 'Cresc. Rec.5a'];
 const FII_HEAD = ['Papel', 'Segmento', 'Cotação', 'FFO Yield', 'Dividend Yield', 'P/VP', 'Valor de Mercado', 'Liquidez', 'Qtd de imóveis', 'Preço do m2', 'Aluguel por m2', 'Cap Rate', 'Vacância Média', 'Endereço'];
@@ -51,10 +53,61 @@ export const treasuryCsv = () => [
   'Tesouro Renda+ Aposentadoria Extra 2040;15/12/2059;21/12/2026;6,95;7,07;900,00;890,00;880,00',
 ].join('\n');
 
+/** Página de detalhe: cada linha é [rótulo, valor, rótulo, valor...]. */
+export function detailHtml(rows: string[][]) {
+  const cell = (cls: string, v: string) => `<td class="${cls} w15"><span class="help tips" title="Ajuda">${cls === 'label' ? '?' : ''}</span><span class="txt">${v}</span></td>`;
+  return `<table class="w728">${rows.map((r) => `<tr>${r.map((v, i) => cell(i % 2 ? 'data' : 'label', v)).join('')}</tr>`).join('')}</table>`;
+}
+
+const stockDetail = (ticker: string) => {
+  const bad = ticker === 'BOAA3';
+  return detailHtml([
+    ['Papel', ticker, 'Cotação', '20,00'], ['Tipo', 'ON NM', 'Data últ cot', '21/12/2026'], ['Empresa', `${ticker} PARTICIPAÇÕES ON NM`, 'Min 52 sem', '10,00'],
+    ['Setor', 'Construção Civil', 'Vol $ méd (2m)', '1'], ['Subsetor', 'Incorporações', 'Últ balanço processado', '30/09/2026'],
+    ['12 meses', bad ? '-69,01%' : '12,00%', 'P/L', '3'], ['Receita Líquida', '4.000.000.000', 'Receita Líquida', bad ? '800.000.000' : '1.100.000.000'],
+    ['Lucro Líquido', '400.000.000', 'Lucro Líquido', bad ? '50.000.000' : '120.000.000'],
+  ]);
+};
+const fiiDetail = (ticker: string) => detailHtml([
+  ['FII', ticker, 'Cotação', '100,00'], ['Nome', `FUNDO ${ticker}`, 'Data últ cot', '21/12/2026'], ['Segmento', 'Logística', 'Últ Info Trimestral', '30/09/2026'],
+  ['12 meses', '4,00%', 'P/VP', '0,9'], ['FFO', '200.000.000', 'FFO', '50.000.000'], ['Rend. Distribuído', '190.000.000', 'Rend. Distribuído', '48.000.000'],
+]);
+
+/** ZIP de um arquivo só, no mesmo formato dos da CVM. */
+export function zip(name: string, content: string): Buffer {
+  const data = deflateRawSync(Buffer.from(content, 'latin1'));
+  const local = Buffer.alloc(30);
+  local.writeUInt32LE(0x04034b50, 0);
+  local.writeUInt16LE(8, 8);
+  local.writeUInt16LE(name.length, 26);
+  const central = Buffer.alloc(46);
+  central.writeUInt32LE(0x02014b50, 0);
+  central.writeUInt16LE(8, 10);
+  central.writeUInt32LE(data.length, 20);
+  central.writeUInt16LE(name.length, 28);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(1, 10);
+  end.writeUInt32LE(30 + name.length + data.length, 16);
+  return Buffer.concat([local, Buffer.from(name), data, central, Buffer.from(name), end]);
+}
+
+const fcaCsv = () => ['CNPJ_Companhia;Data_Referencia;Codigo_Negociacao', '11.111.111/0001-11;2026-01-01;BOAA3', '22.222.222/0001-22;2026-01-01;BANC4', ...Array.from({ length: 120 }, (_, i) => `${i}-X;2026-01-01;EX${String.fromCharCode(65 + Math.floor(i / 26))}${String.fromCharCode(65 + (i % 26))}3`)].join('\r\n');
+const ipeCsv = () => ['CNPJ_Companhia;Nome_Companhia;Categoria;Tipo;Assunto;Data_Entrega;Link_Download',
+  '11.111.111/0001-11;BOAA;Fato Relevante;;Revisão das projeções;2026-12-01;https://www.rad.cvm.gov.br/ENET/x?1',
+  '11.111.111/0001-11;BOAA;Fato Relevante;;Antigo;2026-01-01;https://www.rad.cvm.gov.br/ENET/x?2',
+  '11.111.111/0001-11;BOAA;Assembleia;;Edital;2026-12-02;https://www.rad.cvm.gov.br/ENET/x?3',
+  ...Array.from({ length: 120 }, (_, i) => `${i}-X;EX;Comunicado ao Mercado;;Aquisição de participação relevante;2026-11-10;http://www.rad.cvm.gov.br/ENET/y?${i}`)].join('\r\n');
+
 /** `fetch` falso: devolve as páginas acima; as fontes em `down` respondem 503. */
-export function fakeMarket(down: (keyof typeof SOURCES)[] = []): typeof fetch {
+export function fakeMarket(down: (keyof typeof SOURCES | 'detail' | 'cvm')[] = []): typeof fetch {
   const latin1 = (s: string) => new Response(Buffer.from(s, 'latin1'));
   return (async (input: string | URL | Request) => {
+    const url = String(input);
+    const ticker = /papel=(\w+)$/.exec(url)?.[1];
+    if (ticker && url === detailUrl(ticker)) return down.includes('detail') ? new Response('', { status: 503 }) : latin1(ticker.endsWith('11') ? fiiDetail(ticker) : stockDetail(ticker));
+    if (url === cvmUrl('FCA', 2026)) return down.includes('cvm') ? new Response('', { status: 503 }) : new Response(new Uint8Array(zip('fca_cia_aberta_valor_mobiliario_2026.csv', fcaCsv())));
+    if (url === cvmUrl('IPE', 2026)) return down.includes('cvm') ? new Response('', { status: 503 }) : new Response(new Uint8Array(zip('ipe_cia_aberta_2026.csv', ipeCsv())));
     const key = (Object.keys(SOURCES) as (keyof typeof SOURCES)[]).find((k) => SOURCES[k] === String(input));
     if (!key || down.includes(key)) return new Response('fora do ar', { status: 503 });
     switch (key) {

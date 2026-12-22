@@ -17,7 +17,7 @@ function cellText(html: string): string {
     .trim();
 }
 
-const headerKey = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+export const headerKey = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
 
 function parseTable(html: string): { headers: string[]; rows: string[][] } {
   const headers: string[] = [];
@@ -34,7 +34,7 @@ function parseTable(html: string): { headers: string[]; rows: string[][] } {
   return { headers, rows };
 }
 
-function columns<K extends string>(headers: string[], wanted: Record<K, string[]>): Record<K, number> {
+export function columns<K extends string>(headers: string[], wanted: Record<K, string[]>): Record<K, number> {
   const out = {} as Record<K, number>;
   for (const key of Object.keys(wanted) as K[]) {
     const i = headers.findIndex((h) => wanted[key].includes(h));
@@ -88,7 +88,7 @@ export function parseFiis(html: string): FiiQuote[] {
   return out;
 }
 
-const isoFromBR = (s: string): string | null => {
+export const isoFromBR = (s: string): string | null => {
   const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(s.trim());
   return m ? `${m[3]}-${m[2]}-${m[1]}` : null;
 };
@@ -138,4 +138,37 @@ export function treasuryReader() {
       return { referenceDate: latest, bonds };
     },
   };
+}
+
+/**
+ * Página de detalhe de um papel: pares rótulo/valor. Um rótulo pode repetir (resultado de 12 meses e
+ * depois de 3 meses), por isso cada um guarda a lista de valores na ordem da página.
+ */
+export function parseDetail(html: string): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  let label = '';
+  for (const [, attrs, body] of html.matchAll(/<td\b([^>]*)>([\s\S]*?)<\/td>/gi)) {
+    if (/class="[^"]*\blabel\b/i.test(attrs)) label = headerKey(cellText(body));
+    else if (label && /class="[^"]*\bdata\b/i.test(attrs)) {
+      out.set(label, [...(out.get(label) ?? []), cellText(body)]);
+      label = '';
+    }
+  }
+  if (!out.has('cotacao')) throw new Error('Página de detalhe em outro formato.');
+  return out;
+}
+
+/** Linhas de um CSV da CVM (separado por ";") como objetos com as colunas pedidas. */
+export function* cvmRows<K extends string>(csv: string, wanted: Record<K, string[]>): Generator<Record<K, string>> {
+  let col: Record<K, number> | null = null;
+  for (const raw of csv.split('\n')) {
+    const cells = raw.replace(/\r$/, '').split(';');
+    if (!col) {
+      col = columns(cells.map(headerKey), wanted);
+      continue;
+    }
+    const row = {} as Record<K, string>;
+    for (const k of Object.keys(wanted) as K[]) row[k] = (cells[col[k]] ?? '').trim().replace(/^"|"$/g, '');
+    yield row;
+  }
 }

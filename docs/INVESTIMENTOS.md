@@ -1,13 +1,15 @@
 # Aba Investimentos
 
 Triagem automática para estudo, com ideias de *Investment Valuation*, de Aswath Damodaran.
-**Não é recomendação de compra.** Notas e textos saem de contas sobre dados públicos, sem IA.
+Os destaques são a **opinião do app por regras fixas**, não consultoria. Notas e textos saem de contas
+sobre dados públicos, sem IA.
 
 ## Como funciona
 
 1. "Atualizar" chama `GET /api/investimentos` (função na Vercel, região de São Paulo).
 2. `server/market.ts` busca as fontes, `src/domain/valuation/parse.ts` lê e `rules.ts` calcula.
-3. O app guarda o resultado no aparelho. Cada celular tem a própria cópia, que abre sem internet.
+3. `server/research.ts` pesquisa os finalistas e `highlights.ts` escolhe o destaque de cada tipo.
+4. O app guarda o resultado no aparelho. Cada celular tem a própria cópia, que abre sem internet.
 
 Se uma fonte falha, a lista dela mantém a última versão, com a data antiga, e aparece um aviso. Se a
 tabela da fonte mudar de formato, a leitura falha em vez de usar a coluna errada. Sem a Selic, nada é
@@ -18,6 +20,8 @@ calculado. O servidor reaproveita um resultado completo por até 10 minutos.
 | Dado | Fonte | Observação |
 | --- | --- | --- |
 | Ações e FIIs | Fundamentus | Site de terceiros, sem API oficial: pode mudar ou bloquear o acesso. Cotação com atraso. |
+| Situação recente dos finalistas | Fundamentus (página de cada ativo) | Último trimestre, 12 meses, preço em 12 meses |
+| Comunicados das empresas | CVM, dados abertos (FCA e IPE) | Oficial, atualizado semanalmente. Só ações |
 | Selic e IPCA | Banco Central (SGS 432 e 13522) | Oficial |
 | Inflação esperada | Banco Central (Focus, 12 meses) | Oficial. Reserva: IPCA de 12 meses |
 | Títulos públicos | Tesouro Transparente | Oficial, atualizado em dias úteis |
@@ -54,7 +58,27 @@ mais negociado de cada empresa):
 - Desconta IR regressivo e custódia de 0,2% ao ano. Supõe Selic e inflação paradas no nível atual e
   trata os títulos com juros semestrais como se o imposto fosse cobrado só no fim.
 
+## Destaques
+
+A nota acima olha 12 meses. Antes de indicar o melhor, o servidor pesquisa as 10 ações e os 8 FIIs de
+maior nota (`FINALISTS`) e corrige a nota:
+
+- *Resultado.* Último trimestre × 4 contra os 12 meses: lucro e receita nas ações, FFO e rendimento
+  distribuído nos FIIs. Pesa de −20 a +10.
+- *Preço em 12 meses.* Queda de 15% tira 4 pontos, de 30% tira 10; alta de 10% soma 3.
+- *Balanço com mais de 200 dias* tira 8.
+- *Critérios cumpridos.* Cada tipo tem uma lista do que um bom ativo deve ter (`checks` em `rules.ts`).
+  A proporção cumprida soma até 9 pontos ou tira até 21.
+
+A situação é **Atenção** com resultado 40% abaixo do ritmo, queda de 45% no preço, balanço velho ou
+correção de −10 ou pior; **Promissor** com +3 ou mais; **Estável** nos outros casos. Um ativo em Atenção
+só vira destaque se todos os finalistas estiverem assim, e o texto avisa. Na renda fixa, o destaque é o
+título de maior nota, com a melhor opção para os outros objetivos.
+
+Os comunicados da CVM (90 dias) aparecem com data e link, mas não mudam a nota: o app não interpreta o texto.
+
 ## Limites do modelo
 
-Usa o lucro de 12 meses e as mesmas premissas para todas as empresas. Não conhece notícias,
-governança, contratos dos fundos nem ciclos de setor. Notas de tipos diferentes não são comparáveis.
+Usa o lucro de 12 meses e as mesmas premissas para todas as empresas. Não lê notícias,
+governança, contratos dos fundos nem ciclos de setor. Notas de tipos diferentes não são comparáveis. Comparar um
+trimestre com a média do ano engana em setores sazonais, como varejo e agronegócio.

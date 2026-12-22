@@ -39,7 +39,7 @@ const { createServer } = await import('vite');
 const loader = await createServer({ root: ROOT, server: { middlewareMode: true, ws: false }, appType: 'custom', logLevel: 'error' });
 const { scan } = await loader.ssrLoadModule('/server/market.ts');
 const { fakeMarket } = await loader.ssrLoadModule('/tests/marketFixtures.ts');
-const SCAN = await scan(fakeMarket());
+const SCAN = await scan(fakeMarket(), new Date('2026-12-22T15:00:00Z'));
 await loader.close();
 
 const browser = await chromium.launch();
@@ -206,8 +206,17 @@ try {
   await A.waitForSelector('text=/Atualizado em/');
   ok('Investimentos: ranking de ações com data e fonte', await A.locator('text=/Fonte: Fundamentus/').isVisible() && (await A.locator('main [aria-label^="Nota "]').count()) === 10);
   await shot(A, '23-investimentos-acoes');
+  ok('Investimentos: topo mostra o melhor de cada tipo', (await A.locator('section:has(h2:has-text("Melhores opções agora")) button').count()) === 3);
+  await A.locator('section:has(h2:has-text("Melhores opções agora")) button').first().click();
+  ok('Investimentos: destaque explica o porquê, os critérios, a situação recente e os outros', (await Promise.all(['Por que é o destaque', 'Critérios de um bom investimento', 'Situação recente', 'Por que não os outros finalistas'].map((t) => A.locator(`${dlg} h2:has-text("${t}")`).count()))).every((c) => c === 1));
+  const viewport = A.viewportSize();
+  await A.setViewportSize({ width: viewport.width, height: 2600 });
+  await A.waitForTimeout(400);
+  await A.screenshot({ path: `${ROOT}ui-shots/24b-investimentos-destaque.png` });
+  await A.setViewportSize(viewport);
+  await A.click('button[aria-label="Fechar"]');
   await A.locator('main button:has([aria-label^="Nota "])').first().click();
-  ok('Investimentos: detalhe mostra a composição da nota', await A.locator(`${dlg} >> text=Valor estimado x preço`).isVisible());
+  ok('Investimentos: detalhe mostra a composição da nota', (await A.locator(`${dlg} >> text=Valor estimado x preço`).count()) === 1);
   await A.waitForTimeout(300);
   await A.screenshot({ path: `${ROOT}ui-shots/24-investimentos-detalhe.png` });
   await A.click('button[aria-label="Fechar"]');

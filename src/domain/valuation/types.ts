@@ -74,6 +74,47 @@ export interface Metric {
   value: string;
 }
 
+/** Um critério que um bom ativo deve cumprir e como este ativo se sai nele. */
+export interface Check {
+  label: string;
+  /** Por que isso importa, em linguagem simples. */
+  why: string;
+  actual: string;
+  target: string;
+  ok: boolean;
+}
+
+export interface Fact {
+  text: string;
+  tone: 'good' | 'bad' | 'neutral';
+  source: string;
+  /** Data do dado, AAAA-MM-DD. */
+  date: string;
+  url: string;
+}
+
+export type Outlook = 'promissor' | 'estavel' | 'atencao';
+
+/** Situação recente de um finalista: último balanço, preço em 12 meses e comunicados oficiais. */
+export interface Research {
+  name: string;
+  sector: string;
+  outlook: Outlook;
+  /** Pontos somados à nota para escolher o destaque (negativo = piora recente). */
+  adjustment: number;
+  facts: Fact[];
+  filings: Fact[];
+}
+
+export interface Highlight {
+  id: string;
+  /** Frase curta com a conclusão. */
+  headline: string;
+  why: string[];
+  /** Os outros finalistas e o motivo de terem ficado atrás, ou para que objetivo servem. */
+  others: { id: string; title: string; text: string }[];
+}
+
 export interface Ranked {
   id: string;
   title: string;
@@ -81,6 +122,8 @@ export interface Ranked {
   score: number;
   parts: Part[];
   metrics: Metric[];
+  checks: Check[];
+  research?: Research;
   reasons: string[];
   cautions: string[];
   price: number | null;
@@ -99,10 +142,11 @@ export interface Ranking {
   items: Ranked[];
   /** Quantos ativos a fonte trouxe e quantos passaram pelos filtros mínimos. */
   considered: number;
+  highlight: Highlight | null;
 }
 
 export interface InvestmentScan {
-  version: 1;
+  version: 2;
   generatedAt: string;
   macro: Macro;
   rankings: Partial<Record<AssetClass, Ranking>>;

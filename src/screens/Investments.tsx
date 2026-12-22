@@ -1,13 +1,20 @@
 import { useEffect, useState } from 'react';
-import { RefreshCw } from 'lucide-react';
+import { Check as CheckIcon, ChevronRight, RefreshCw, X } from 'lucide-react';
 import { loadScan, refreshScan } from '../app/investments';
 import { useAuth } from '../app/auth';
 import { useUI } from '../app/ui';
-import type { AssetClass, InvestmentScan, Ranked, Ranking } from '../domain/valuation/types';
+import type { AssetClass, Fact, Highlight, InvestmentScan, Outlook, Ranked, Ranking } from '../domain/valuation/types';
 import { Button, Empty, Row, Screen, Section, Segmented, Sheet, cx } from '../ui/kit';
 import { dateBR } from '../ui/format';
 
 const PAGE = 10;
+const CLASSES: AssetClass[] = ['acoes', 'fiis', 'renda-fixa'];
+const SINGULAR: Record<AssetClass, string> = { acoes: 'Ação', fiis: 'Fundo imobiliário', 'renda-fixa': 'Renda fixa' };
+const OUTLOOK: Record<Outlook, { label: string; cls: string }> = {
+  promissor: { label: 'Promissor', cls: 'bg-pos/10 text-pos' },
+  estavel: { label: 'Estável', cls: 'bg-accent/10 text-accent' },
+  atencao: { label: 'Atenção', cls: 'bg-neg/10 text-neg' },
+};
 const TITLES: Record<AssetClass, string> = { acoes: 'Ações', fiis: 'Fundos imobiliários', 'renda-fixa': 'Tesouro Direto' };
 
 const pct = (v: number, d = 1) => `${v.toLocaleString('pt-BR', { minimumFractionDigits: d, maximumFractionDigits: d })}%`;
@@ -51,9 +58,6 @@ export function Investments() {
         <RefreshCw size={16} className={cx(busy && 'animate-spin')} aria-hidden /> {busy ? 'Buscando…' : 'Atualizar'}
       </Button>
     }>
-      <Segmented label="Tipo de investimento" value={tab} onChange={(t) => go(`investimentos/${t}`)}
-        options={[{ value: 'acoes', label: 'Ações' }, { value: 'fiis', label: 'FIIs' }, { value: 'renda-fixa', label: 'Renda fixa' }]} />
-
       {error && <div role="alert" className="rounded-2xl bg-neg/10 px-4 py-3 text-[14px] text-neg">{error}</div>}
       {scan && scan.warnings.length > 0 && (
         <div className="rounded-2xl bg-warnbg px-4 py-3 text-[13px] text-warn">{scan.warnings.map((w) => <p key={w}>{w}</p>)}</div>
@@ -64,6 +68,14 @@ export function Investments() {
           <Empty>{busy ? 'Buscando dados de mercado. Pode levar até um minuto.' : 'Toque em “Atualizar” para buscar os dados de mercado e montar o ranking.'}</Empty>
         </Section>
       )}
+      {scan && <Highlights scan={scan} onOpen={setOpen} />}
+      {scan && (
+        <Segmented label="Tipo de investimento" value={tab} onChange={(t) => go(`investimentos/${t}`)}
+          options={[{ value: 'acoes', label: 'Ações' }, { value: 'fiis', label: 'FIIs' }, { value: 'renda-fixa', label: 'Renda fixa' }]} />
+      )}
+      {scan && !ranking && <Section title={TITLES[tab]}><Empty>Esta lista ainda não foi carregada. Tente atualizar de novo.</Empty></Section>}
+      {ranking && <RankingList key={tab} title={TITLES[tab]} ranking={ranking} onOpen={setOpen} />}
+
       {scan && (
         <Section title="Referências">
           <div className="grid grid-cols-3 gap-2 px-4 py-3 text-[12px] text-ink2">
@@ -73,17 +85,50 @@ export function Investments() {
           </div>
         </Section>
       )}
-      {scan && !ranking && <Section title={TITLES[tab]}><Empty>Esta lista ainda não foi carregada. Tente atualizar de novo.</Empty></Section>}
-      {ranking && <RankingList key={tab} title={TITLES[tab]} ranking={ranking} onOpen={setOpen} />}
-
       <div className="px-1 text-[13px] text-ink2">
-        <p>Triagem automática para estudo, não é recomendação de compra. As notas comparam só ativos do mesmo tipo.</p>
+        <p>As conclusões são opinião do app, por regras fixas sobre dados públicos. Não é consultoria de investimentos: a decisão é sua.</p>
         <button className="min-h-11 text-accent" onClick={() => setHelp(true)}>Como a nota é calculada</button>
       </div>
 
-      {open && <Detail item={open} onClose={() => setOpen(null)} />}
+      {open && <Detail item={open} highlight={highlightOf(scan, open.id)} onOpen={(id) => setOpen(findItem(scan, id))} onClose={() => setOpen(null)} />}
       {help && <Help onClose={() => setHelp(false)} />}
     </Screen>
+  );
+}
+
+const findItem = (scan: InvestmentScan | null, id: string) => CLASSES.flatMap((c) => scan?.rankings[c]?.items ?? []).find((r) => r.id === id) ?? null;
+const highlightOf = (scan: InvestmentScan | null, id: string) => CLASSES.map((c) => scan?.rankings[c]?.highlight).find((h) => h?.id === id) ?? null;
+
+function OutlookTag({ value }: { value: Outlook }) {
+  return <span className={cx('shrink-0 rounded-md px-1.5 py-0.5 text-[12px] font-medium', OUTLOOK[value].cls)}>{OUTLOOK[value].label}</span>;
+}
+
+/** As melhores opções de cada tipo, com a conclusão em uma frase. */
+function Highlights({ scan, onOpen }: { scan: InvestmentScan; onOpen: (r: Ranked) => void }) {
+  return (
+    <Section title="Melhores opções agora">
+      {CLASSES.map((c) => {
+        const h = scan.rankings[c]?.highlight;
+        const item = h && findItem(scan, h.id);
+        if (!h || !item) {
+          return <div key={c} className="border-b border-line px-4 py-3 text-[14px] text-ink2 last:border-b-0">{SINGULAR[c]}: sem destaque nesta atualização, porque faltaram dados recentes.</div>;
+        }
+        return (
+          <button key={c} className="flex w-full items-center gap-3 border-b border-line px-4 py-3 text-left last:border-b-0 active:bg-fill" onClick={() => onOpen(item)}>
+            <div className="min-w-0 flex-1">
+              <div className="text-[12px] text-ink2">{SINGULAR[c]}</div>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span className="text-[17px] font-semibold">{item.title}</span>
+                {item.research && <OutlookTag value={item.research.outlook} />}
+              </div>
+              {item.research && <div className="truncate text-[13px] text-ink2">{item.research.name}</div>}
+              <p className="mt-1 text-[14px]">{h.headline}</p>
+            </div>
+            <ChevronRight size={18} className="shrink-0 text-ink3" aria-hidden />
+          </button>
+        );
+      })}
+    </Section>
   );
 }
 
@@ -103,7 +148,7 @@ function RankingList({ title, ranking, onOpen }: { title: string; ranking: Ranki
       <Section title={title}>
         {ranking.items.length === 0 && <Empty>Nenhum ativo passou pelos filtros mínimos.</Empty>}
         {ranking.items.slice(0, limit).map((r) => (
-          <Row key={r.id} icon={<Score value={r.score} />} title={r.title} subtitle={r.subtitle}
+          <Row key={r.id} icon={<Score value={r.score} />} title={r.title} subtitle={r.research?.outlook === 'atencao' ? `Atenção · ${r.subtitle}` : r.subtitle}
             value={r.fairValue !== null && r.price !== null ? price(r.price) : undefined}
             onClick={() => onOpen(r)} chevron />
         ))}
@@ -118,16 +163,55 @@ function RankingList({ title, ranking, onOpen }: { title: string; ranking: Ranki
   );
 }
 
-function Detail({ item, onClose }: { item: Ranked; onClose: () => void }) {
+function Detail({ item, highlight, onOpen, onClose }: { item: Ranked; highlight: Highlight | null; onOpen: (id: string) => void; onClose: () => void }) {
+  const met = item.checks.filter((c) => c.ok).length;
   return (
-    <Sheet open onClose={onClose} title={item.title}>
+    <Sheet key={item.id} open onClose={onClose} title={item.title}>
       <div className="space-y-5">
+        {item.research && (
+          <div className="flex items-start justify-between gap-3 px-1">
+            <div className="min-w-0 text-[14px]">{item.research.name}<div className="text-[13px] text-ink2">{item.research.sector}</div></div>
+            <OutlookTag value={item.research.outlook} />
+          </div>
+        )}
+        {highlight && (
+          <Section title="Por que é o destaque">
+            <p className="border-b border-line px-4 py-3 text-[16px] font-medium">{highlight.headline}</p>
+            <ul>{highlight.why.map((t) => <li key={t} className="border-b border-line px-4 py-2.5 text-[14px] last:border-b-0">{t}</li>)}</ul>
+          </Section>
+        )}
         {item.fairValue !== null && item.price !== null && (
           <div className="grid grid-cols-3 gap-2 rounded-2xl bg-surface p-4 text-[12px] text-ink2">
             <div>Preço<div className="num text-[16px] text-ink">{price(item.price)}</div></div>
             <div>Estimado<div className="num text-[16px] text-ink">{price(item.fairValue)}</div></div>
             <div className="text-right">Diferença<div className={cx('num text-[16px]', item.upside! >= 0 ? 'text-pos' : 'text-neg')}>{item.upside! > 0 ? '+' : ''}{pct(item.upside!, 0)}</div></div>
           </div>
+        )}
+        <Section title={`Critérios de um bom investimento: ${met} de ${item.checks.length}`}>
+          {item.checks.map((c) => (
+            <div key={c.label} className="flex gap-3 border-b border-line px-4 py-3 last:border-b-0">
+              <span className={cx('mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full', c.ok ? 'bg-pos/10 text-pos' : 'bg-neg/10 text-neg')} role="img" aria-label={c.ok ? 'Cumpre' : 'Não cumpre'}>
+                {c.ok ? <CheckIcon size={13} strokeWidth={3} /> : <X size={13} strokeWidth={3} />}
+              </span>
+              <div className="min-w-0 text-[14px]">
+                <div className="font-medium">{c.label}</div>
+                <div className="num whitespace-normal">{c.actual} <span className="text-ink2">(ideal: {c.target})</span></div>
+                <div className="mt-0.5 text-[13px] text-ink2">{c.why}</div>
+              </div>
+            </div>
+          ))}
+        </Section>
+        {item.research && <Facts title="Situação recente" facts={item.research.facts} />}
+        {item.research && item.research.filings.length > 0 && <Facts title="Comunicados oficiais (90 dias)" facts={item.research.filings} />}
+        {highlight && highlight.others.length > 0 && (
+          <Section title={item.research ? 'Por que não os outros finalistas' : 'Se o seu objetivo for outro'}>
+            {highlight.others.map((o) => (
+              <button key={o.id} className="block w-full border-b border-line px-4 py-2.5 text-left text-[14px] last:border-b-0 active:bg-fill" onClick={() => onOpen(o.id)}>
+                <span className="font-medium text-accent">{o.title}</span>
+                <span className="block">{o.text}</span>
+              </button>
+            ))}
+          </Section>
         )}
         <Section title={`Nota ${item.score} de 100`}>
           <div className="space-y-3 px-4 py-3">
@@ -139,13 +223,26 @@ function Detail({ item, onClose }: { item: Ranked; onClose: () => void }) {
             ))}
           </div>
         </Section>
-        {item.reasons.length > 0 && <Notes title="A favor" items={item.reasons} />}
+        {!highlight && item.reasons.length > 0 && <Notes title="A favor" items={item.reasons} />}
         {item.cautions.length > 0 && <Notes title="Atenção" items={item.cautions} />}
         <Section title="Indicadores">
           {item.metrics.map((m) => <Row key={m.label} title={m.label} value={m.value} tone="muted" />)}
         </Section>
       </div>
     </Sheet>
+  );
+}
+
+function Facts({ title, facts }: { title: string; facts: Fact[] }) {
+  return (
+    <Section title={title}>
+      {facts.map((f) => (
+        <a key={f.url + f.text} href={f.url} target="_blank" rel="noreferrer" className="block border-b border-line px-4 py-2.5 text-[14px] last:border-b-0 active:bg-fill">
+          <span className={cx('break-words', f.tone === 'bad' && 'text-neg', f.tone === 'good' && 'text-pos')}>{f.text}</span>
+          <span className="block text-[12px] text-ink2">{f.source}, {dateBR(f.date)} <span className="text-accent">Abrir fonte</span></span>
+        </a>
+      ))}
+    </Section>
   );
 }
 
@@ -158,6 +255,11 @@ function Notes({ title, items }: { title: string; items: string[] }) {
 }
 
 const HELP: { title: string; items: string[] }[] = [
+  { title: 'Destaques', items: [
+    'O app pesquisa as 10 ações e os 8 fundos com maior nota: resultado do último trimestre, preço em 12 meses e comunicados na CVM.',
+    'Quem piorou perde pontos. Lucro ou caixa 40% abaixo da média, ou queda de 45% no preço, tira o ativo da disputa enquanto houver opção melhor.',
+    'O último trimestre é comparado com a média de 12 meses. Em setores sazonais, como varejo, isso pode enganar.',
+  ] },
   { title: 'Ações', items: [
     'Valor estimado x preço (35%): fluxo de caixa descontado em dois estágios. O lucro cresce conforme o ROE e a parcela reinvestida, e é trazido a hoje pelo juro longo mais um prêmio de risco.',
     'Preço relativo (30%): P/L, EV/EBITDA e P/VP comparados com as outras empresas. O P/VP é ajustado pelo ROE.',
