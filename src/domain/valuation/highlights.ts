@@ -4,6 +4,7 @@
  */
 import { headerKey, isoFromBR, parseNumberBR } from './parse.js';
 import { n, p } from './rules.js';
+import { change, type Portfolio, type Statements, type Trio } from './statements.js';
 import type { AssetClass, Fact, Highlight, Outlook, Ranked, Research } from './types.js';
 
 const SOURCE = 'Fundamentus';
@@ -16,7 +17,7 @@ export function pace(last12m: number | null, last3m: number | null): number | nu
 }
 
 /** Interpreta a página de detalhe de uma ação ou FII. */
-export function readResearch(kind: 'acoes' | 'fiis', ticker: string, detail: Map<string, string[]>, url: string, today: string): Research {
+export function readResearch(kind: 'acoes' | 'fiis', ticker: string, detail: Map<string, string[]>, url: string, today: string, official: { statements?: Statements; portfolio?: Portfolio } = {}): Research {
   const text = (label: string, i = 0) => detail.get(headerKey(label))?.[i] ?? '';
   const num = (label: string, i = 0) => parseNumberBR(text(label, i));
   const balance = isoFromBR(text(kind === 'acoes' ? 'Últ balanço processado' : 'Últ Info Trimestral'));
@@ -24,6 +25,8 @@ export function readResearch(kind: 'acoes' | 'fiis', ticker: string, detail: Map
   const facts: Fact[] = [];
   let points = 0;
   let red = false;
+  /** Queda contra o trimestre anterior impede chamar de promissor, mesmo com o ano bom. */
+  let slipping = false;
 
   const compare = (label: string, name: string, weight: number) => {
     const change = pace(num(label, 0), num(label, 1));
@@ -35,12 +38,46 @@ export function readResearch(kind: 'acoes' | 'fiis', ticker: string, detail: Map
     points += Math.max(-1, Math.min(0.5, change / 40)) * weight;
     if (change <= -40) red = true;
   };
-  if (kind === 'acoes') {
+  const compareQuarter = (t: Trio, name: string, weight: number, s: Statements) => {
+    const previous = change(t.now, t.previous);
+    const year = change(t.now, t.yearAgo);
+    const loss = t.now < 0;
+    const move = (v: number) => (Math.abs(v) < 0.5 ? 'ficou estável' : `${v > 0 ? 'subiu' : 'caiu'} ${p(Math.abs(v), 0)}`);
+    const parts = [previous !== null && `${move(previous)} contra o trimestre anterior`, year !== null && `${move(year)} contra o mesmo trimestre do ano passado`].filter(Boolean);
+    const worst = Math.min(previous ?? 0, year ?? 0);
+    facts.push({
+      text: `${name} de ${bi(t.now)} no trimestre${loss ? ', no vermelho' : parts.length ? `: ${parts.join(' e ')}` : ''}.`,
+      tone: loss || worst <= -15 ? 'bad' : worst >= 0 && Math.max(previous ?? 0, year ?? 0) >= 5 ? 'good' : 'neutral', source: 'CVM', date: s.end, url: s.url,
+    });
+    // O mesmo trimestre do ano passado pesa mais: não sofre com a época do ano.
+    points += Math.max(-1, Math.min(0.5, (year ?? 0) / 40)) * weight + Math.max(-1, Math.min(0.25, (previous ?? 0) / 40)) * weight * 0.6;
+    if (loss || (year !== null && year <= -40)) red = true;
+    if (previous !== null && previous <= -10) slipping = true;
+  };
+  const s = official.statements;
+  if (s?.profit) {
+    compareQuarter(s.profit, 'Lucro', 10, s);
+    if (s.revenue) compareQuarter(s.revenue, 'Receita', 5, s);
+  } else if (kind === 'acoes') {
     compare('Lucro Líquido', 'Lucro', 14);
     compare('Receita Líquida', 'Receita', 6);
   } else {
     compare('FFO', 'Caixa gerado (FFO)', 12);
     compare('Rend. Distribuído', 'Rendimento distribuído', 8);
+  }
+
+  const vacancy = official.portfolio?.vacancy ?? [];
+  if (vacancy.length && official.portfolio!.propertyShare >= 0.5) {
+    const [now, ...before] = vacancy;
+    const other = before.map((v) => ({ v, d: Math.abs(v.value - now.value) })).sort((a, b) => b.d - a.d)[0];
+    const jump = !!other && other.d >= 5;
+    const br = (d: string) => d.split('-').reverse().join('/');
+    facts.push({
+      text: `Vacância informada pelo fundo: ${p(now.value)} da área em ${br(now.date)}${jump ? `, contra ${p(other.v.value)} em ${br(other.v.date)}. Mudança brusca: confira no relatório do fundo` : ''}.`,
+      tone: now.value > 15 || jump ? 'bad' : 'neutral', source: 'CVM', date: now.date, url: 'https://dados.cvm.gov.br/dataset/fii-doc-inf_trimestral',
+    });
+    if (now.value > 15) points -= 4;
+    if (jump) slipping = true;
   }
 
   const year = num('12 meses');
@@ -61,7 +98,7 @@ export function readResearch(kind: 'acoes' | 'fiis', ticker: string, detail: Map
 
   const adjustment = Math.round(Math.max(-30, Math.min(10, points)));
   const compared = facts.length > 1;
-  const outlook: Outlook = red || adjustment <= -10 ? 'atencao' : adjustment >= 3 && compared ? 'promissor' : 'estavel';
+  const outlook: Outlook = red || adjustment <= -10 ? 'atencao' : adjustment >= 3 && compared && !slipping ? 'promissor' : 'estavel';
   const sector = kind === 'acoes' ? [text('Setor'), text('Subsetor')].filter(Boolean).join(' · ') : text('Segmento');
   return { name: text(kind === 'acoes' ? 'Empresa' : 'Nome') || ticker, sector, outlook, adjustment, facts, filings: [] };
 }
@@ -73,6 +110,7 @@ export const finalScore = (r: Ranked) => r.score + (r.research?.adjustment ?? 0)
 const lower = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 
 function whyBehind(r: Ranked, winner: Ranked): string {
+  if (r.unverified) return r.unverified;
   const bad = r.research?.facts.filter((f) => f.tone === 'bad') ?? [];
   if (bad.length) return bad.map((f) => f.text).join(' ');
   const tie = finalScore(winner) - finalScore(r) < 2 ? 'Quase empatado com o destaque. ' : '';
@@ -86,16 +124,19 @@ function whyBehind(r: Ranked, winner: Ranked): string {
 }
 
 /** O principal ponto fraco do próprio destaque, para a conclusão não parecer melhor do que é. */
-function weakness(r: Ranked): string | null {
-  const failed = r.checks.filter((c) => !c.ok).map((c) => `não cumpre “${lower(c.label)}” (${c.actual})`);
-  if (failed.length) return `${failed.join(' e ')}.`;
-  return r.cautions[0] ? lower(r.cautions[0]) : null;
+function weakness(r: Ranked): string {
+  const bad = r.research?.facts.find((f) => f.tone === 'bad');
+  const failed = r.checks.filter((c) => !c.ok).slice(0, bad ? 1 : 2).map((c) => `não cumpre “${lower(c.label)}” (${c.actual})`);
+  const all = [...(bad ? [lower(bad.text).replace(/\.$/, '')] : []), ...failed];
+  if (all.length) return `${all.join('; ')}.`;
+  return r.cautions[0] ? lower(r.cautions[0]) : 'nenhum critério falhou, mas o app não avalia gestão, contratos nem notícias.';
 }
 
 /** Destaque de ações ou FIIs entre os finalistas pesquisados. Sem pesquisa nenhuma, não há destaque. */
 export function pickHighlight(items: Ranked[]): Highlight | null {
   const finalists = items.filter((r) => r.research).sort((a, b) => finalScore(b) - finalScore(a) || a.id.localeCompare(b.id));
-  const winner = finalists.find((r) => r.research!.outlook !== 'atencao') ?? finalists[0];
+  const able = finalists.filter((r) => !r.unverified);
+  const winner = able.find((r) => r.research!.outlook !== 'atencao') ?? able[0];
   if (!winner) return null;
   const { outlook } = winner.research!;
   const why: string[] = [];
@@ -104,9 +145,10 @@ export function pickHighlight(items: Ranked[]): Highlight | null {
   why.push(`Cumpre ${passed(winner)} de ${winner.checks.length} critérios de um bom investimento do tipo.`);
   why.push(...winner.reasons.slice(0, 3));
   why.push(...winner.research!.facts.filter((f) => f.tone === 'good').map((f) => f.text));
+  const cheap = (winner.upside ?? 0) > 0;
   const headline = {
-    promissor: 'Barato para o que entrega, e os resultados recentes melhoraram.',
-    estavel: 'Melhor combinação de preço, qualidade e resultados recentes entre os finalistas.',
+    promissor: cheap ? 'Barato para o que entrega, e o resultado recente melhorou.' : 'O resultado recente melhorou, mas o preço já está acima do valor estimado.',
+    estavel: `Melhor combinação de preço, qualidade e resultado entre os finalistas${cheap ? '' : ', mas o preço já está acima do valor estimado'}.`,
     atencao: 'É o melhor dos finalistas, mas todos têm sinais recentes ruins. Vale esperar.',
   }[outlook];
   return { id: winner.id, headline, risk: weakness(winner), why, others: finalists.filter((r) => r !== winner).slice(0, 4).map((r) => ({ id: r.id, title: r.title, text: whyBehind(r, winner) })) };

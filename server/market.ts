@@ -6,7 +6,8 @@ import { parseFiis, parseStocks, treasuryReader } from '../src/domain/valuation/
 import { longRates, rankBonds, rankFiis, rankStocks } from '../src/domain/valuation/rules.js';
 import { pickBond } from '../src/domain/valuation/highlights.js';
 import { get, html, retry, type Fetch } from './http.js';
-import { research } from './research.js';
+import { portfolios, statements, tickers } from './cvm.js';
+import { research, type Official } from './research.js';
 import type { BondQuote, InvestmentScan, Macro } from '../src/domain/valuation/types.js';
 
 export const SOURCES = {
@@ -55,6 +56,25 @@ function atLeast<T>(rows: T[], min: number): T[] {
 
 const reason = (r: PromiseRejectedResult) => (r.reason instanceof Error ? r.reason.message : String(r.reason));
 
+/** Balanços e carteiras oficiais. Sem eles a triagem continua, com aviso e mais conservadora no destaque. */
+async function officialData(f: Fetch, stocks: string[], fiis: string[], now: Date, warnings: string[]): Promise<Official> {
+  const fail = (what: string) => (e: unknown) => {
+    console.error(`[investimentos] CVM, ${what}:`, e instanceof Error ? e.message : e);
+    warnings.push(`CVM sem resposta: ${what} fora da conta.`);
+    return null;
+  };
+  const companies = async () => {
+    const cnpj = await tickers(f, now);
+    const byCnpj = await statements(f, new Set(stocks.map((t) => cnpj.get(t)).filter((c): c is string => !!c)), now).catch(fail('balanços das empresas'));
+    return { cnpj, statements: byCnpj && new Map(stocks.flatMap((t) => { const s = byCnpj.get(cnpj.get(t) ?? ''); return s ? [[t, s] as const] : []; })) };
+  };
+  const [c, p] = await Promise.all([
+    stocks.length ? companies().catch(fail('cadastro das empresas')) : null,
+    fiis.length ? portfolios(f, fiis, now).catch(fail('carteira dos fundos')) : null,
+  ]);
+  return { cnpj: c?.cnpj ?? null, statements: c?.statements ?? null, portfolios: p };
+}
+
 export async function scan(f: Fetch = fetch, now = new Date()): Promise<InvestmentScan> {
   const [selic, ipca, focus, bonds, stocks, fiis] = await Promise.allSettled([
     retry(() => bcbSeries(f, SOURCES.selic)),
@@ -88,16 +108,21 @@ export async function scan(f: Fetch = fetch, now = new Date()): Promise<Investme
     longRateSource: long ? 'tesouro' : 'selic',
   };
 
-  const result: InvestmentScan = { version: 2, generatedAt, macro, rankings: {}, warnings };
+  const result: InvestmentScan = { version: 3, generatedAt, macro, rankings: {}, warnings };
+  const official = await officialData(f, stocks.status === 'fulfilled' ? stocks.value.map((q) => q.ticker) : [], fiis.status === 'fulfilled' ? fiis.value.map((q) => q.ticker) : [], now, warnings);
   const base = { fetchedAt: generatedAt, referenceDate: null, highlight: null };
-  if (stocks.status === 'fulfilled') result.rankings.acoes = { ...base, source: 'Fundamentus', items: rankStocks(stocks.value, macro), considered: stocks.value.length };
+  if (stocks.status === 'fulfilled') {
+    const items = rankStocks(stocks.value.map((q) => ({ ...q, normalProfit: official.statements?.get(q.ticker)?.normalProfit })), macro);
+    if (official.statements) for (const r of items) if (official.statements.get(r.id)?.normalProfit === undefined) r.unverified = 'Sem histórico de balanços na CVM para conferir se o lucro atual é normal.';
+    result.rankings.acoes = { ...base, source: 'Fundamentus e CVM', items, considered: stocks.value.length };
+  }
   else warnings.push('Ações: a fonte (Fundamentus) não respondeu.');
-  if (fiis.status === 'fulfilled') result.rankings.fiis = { ...base, source: 'Fundamentus', items: rankFiis(fiis.value, macro), considered: fiis.value.length };
+  if (fiis.status === 'fulfilled') result.rankings.fiis = { ...base, source: 'Fundamentus e CVM', items: rankFiis(fiis.value.map((q) => ({ ...q, propertyShare: official.portfolios?.get(q.ticker)?.propertyShare, fundShare: official.portfolios?.get(q.ticker)?.fundShare })), macro), considered: fiis.value.length };
   else warnings.push('Fundos imobiliários: a fonte (Fundamentus) não respondeu.');
   if (bonds.status === 'fulfilled') {
     const items = rankBonds(bonds.value.bonds, macro, today);
     result.rankings['renda-fixa'] = { ...base, source: 'Tesouro Transparente', referenceDate: bonds.value.referenceDate, items, highlight: pickBond(items), considered: bonds.value.bonds.length };
   } else warnings.push('Renda fixa: o Tesouro não respondeu.');
-  await research(f, result, now);
+  await research(f, result, official, now);
   return result;
 }

@@ -20,7 +20,9 @@ calculado. O servidor reaproveita um resultado completo por até 10 minutos.
 | Dado | Fonte | Observação |
 | --- | --- | --- |
 | Ações e FIIs | Fundamentus | Site de terceiros, sem API oficial: pode mudar ou bloquear o acesso. Cotação com atraso. |
-| Situação recente dos finalistas | Fundamentus (página de cada ativo) | Último trimestre, 12 meses, preço em 12 meses |
+| Situação recente dos finalistas | Fundamentus (página de cada ativo) | Preço em 12 meses e, nos FIIs, resultado do trimestre |
+| Balanços das empresas | CVM, dados abertos (ITR e DFP) | Oficial. Trimestre, ano e lucro normal de 5 anos |
+| Carteira e vacância dos FIIs | CVM, informes mensal e trimestral | Oficial, mas preenchido pelo próprio fundo |
 | Comunicados das empresas | CVM, dados abertos (FCA e IPE) | Oficial, atualizado semanalmente. Só ações |
 | Selic e IPCA | Banco Central (SGS 432 e 13522) | Oficial |
 | Inflação esperada | Banco Central (Focus, 12 meses) | Oficial. Reserva: IPCA de 12 meses |
@@ -37,7 +39,9 @@ As premissas ficam em `ASSUMPTIONS` (`rules.ts`). São escolhas deste app, não 
 mais negociado de cada empresa):
 
 - *Valor estimado x preço, 35%.* Fluxo do acionista em dois estágios. Crescimento = ROE × lucro
-  retido, até 15% ao ano por 5 anos. Caixa distribuível = lucro × (1 − g/ROE). Depois, crescimento de
+  retido, até 15% ao ano por 5 anos e nunca acima do que a receita cresceu em 5 anos. Lucro = o de 12 meses
+  ou o normal, o que for menor. Lucro normal = receita atual × margem média de 5 anos (4 anos fechados e os
+  últimos 12 meses). O detalhe mostra também o valor se o lucro cair 30%. Caixa distribuível = lucro × (1 − g/ROE). Depois, crescimento de
   inflação esperada + 1 ponto, até 5%, com retorno igual ao custo de capital. Desconto = juro longo
   do Tesouro + beta × 5 pontos. O beta parte de 0,8 e sobe com a dívida; bancos usam 1.
 - *Preço relativo, 30%.* Posição em P/L, em EV/EBITDA e no P/VP descontado o efeito do ROE (regressão).
@@ -48,7 +52,8 @@ mais negociado de cada empresa):
 **FIIs** (R$ 300 mil ou mais por dia):
 
 - *Renda x juro longo, 40%.* Renda = o menor entre distribuído e gerado (FFO). Exigência: juro real
-  longo + 2 pontos para imóveis; juro nominal longo + 1,5 ponto para fundos sem imóveis.
+  longo + 2 pontos para imóveis; juro nominal longo + 1,5 ponto para papéis. Carteira mista usa a média
+  ponderada. Cotas de outros FIIs contam como imóveis só se o segmento do fundo for de imóveis.
 - *P/VP, 25%; carteira, 25%* (tamanho, vacância, nº de imóveis, FFO); *liquidez, 10%.*
 - Rendimento acima de 18% ou P/VP abaixo de 0,5 limita a nota.
 
@@ -63,21 +68,27 @@ mais negociado de cada empresa):
 A nota acima olha 12 meses. Antes de indicar o melhor, o servidor pesquisa as 10 ações e os 8 FIIs de
 maior nota (`FINALISTS`) e corrige a nota:
 
-- *Resultado.* Último trimestre × 4 contra os 12 meses: lucro e receita nas ações, FFO e rendimento
-  distribuído nos FIIs. Pesa de −20 a +10.
+- *Ações.* Lucro e receita do trimestre (CVM) contra o anterior e contra o mesmo trimestre do ano passado, que
+  pesa mais por não sofrer com a época do ano. Sem o dado da CVM, usa o trimestre × 4 contra os 12 meses.
+- *FIIs.* FFO e rendimento distribuído: trimestre × 4 contra os 12 meses. Vacância acima de 15% tira 4 pontos.
 - *Preço em 12 meses.* Queda de 15% tira 4 pontos, de 30% tira 10; alta de 10% soma 3.
 - *Balanço com mais de 200 dias* tira 8.
 - *Critérios cumpridos.* Cada tipo tem uma lista do que um bom ativo deve ter (`checks` em `rules.ts`).
   A proporção cumprida soma até 9 pontos ou tira até 21.
 
-A situação é **Atenção** com resultado 40% abaixo do ritmo, queda de 45% no preço, balanço velho ou
-correção de −10 ou pior; **Promissor** com +3 ou mais; **Estável** nos outros casos. Um ativo em Atenção
+A situação é **Atenção** com prejuízo no trimestre, resultado 40% abaixo do ano passado ou do ritmo, queda de 45% no preço, balanço velho ou
+correção de −10 ou pior; **Promissor** com +3 ou mais e sem queda de 10%
+contra o trimestre anterior nem mudança brusca de vacância; **Estável** nos outros casos. Todo destaque mostra um ponto fraco. Ficam fora da disputa: ação sem histórico de balanços na CVM e
+fundo de segmento genérico sem carteira confirmada. Um ativo em Atenção
 só vira destaque se todos os finalistas estiverem assim, e o texto avisa. Na renda fixa, o destaque é o
 título de maior nota, com a melhor opção para os outros objetivos.
 
 Os comunicados da CVM (90 dias) aparecem com data e link, mas não mudam a nota: o app não interpreta o texto.
 
 ## Limites do modelo
+
+A vacância é a que o fundo declara à CVM e pode divergir do relatório do gestor. Quando ela muda muito entre
+trimestres, o app avisa. A carteira de cotas de outros FIIs não é aberta.
 
 Usa o lucro de 12 meses e as mesmas premissas para todas as empresas. Não lê notícias,
 governança, contratos dos fundos nem ciclos de setor. Notas de tipos diferentes não são comparáveis. Comparar um

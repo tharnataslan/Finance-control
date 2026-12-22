@@ -1,7 +1,8 @@
 /** Páginas falsas no mesmo formato das fontes reais (números fictícios). */
 import { deflateRawSync } from 'node:zlib';
 import { SOURCES } from '../server/market';
-import { cvmUrl, detailUrl } from '../server/research';
+import { cvmUrl } from '../server/cvm';
+import { detailUrl } from '../server/research';
 
 const STOCK_HEAD = ['Papel', 'Cotação', 'P/L', 'P/VP', 'PSR', 'Div.Yield', 'P/Ativo', 'P/Cap.Giro', 'P/EBIT', 'P/Ativ Circ.Liq', 'EV/EBIT', 'EV/EBITDA', 'Mrg Bruta', 'Mrg Ebit', 'Mrg. Líq.', 'Liq. Corr.', 'ROIC', 'ROE', 'Liq.2meses', 'Patrim. Líq', 'Dív.Líq/ Patrim.', 'Cresc. Rec.5a'];
 const FII_HEAD = ['Papel', 'Segmento', 'Cotação', 'FFO Yield', 'Dividend Yield', 'P/VP', 'Valor de Mercado', 'Liquidez', 'Qtd de imóveis', 'Preço do m2', 'Aluguel por m2', 'Cap Rate', 'Vacância Média', 'Endereço'];
@@ -73,31 +74,77 @@ const fiiDetail = (ticker: string) => detailHtml([
   ['12 meses', '4,00%', 'P/VP', '0,9'], ['FFO', '200.000.000', 'FFO', '50.000.000'], ['Rend. Distribuído', '190.000.000', 'Rend. Distribuído', '48.000.000'],
 ]);
 
-/** ZIP de um arquivo só, no mesmo formato dos da CVM. */
-export function zip(name: string, content: string): Buffer {
-  const data = deflateRawSync(Buffer.from(content, 'latin1'));
-  const local = Buffer.alloc(30);
-  local.writeUInt32LE(0x04034b50, 0);
-  local.writeUInt16LE(8, 8);
-  local.writeUInt16LE(name.length, 26);
-  const central = Buffer.alloc(46);
-  central.writeUInt32LE(0x02014b50, 0);
-  central.writeUInt16LE(8, 10);
-  central.writeUInt32LE(data.length, 20);
-  central.writeUInt16LE(name.length, 28);
+/** ZIP no mesmo formato dos da CVM. */
+export function zip(files: Record<string, string>): Buffer {
+  const locals: Buffer[] = [];
+  const centrals: Buffer[] = [];
+  let offset = 0;
+  for (const [name, content] of Object.entries(files)) {
+    const data = deflateRawSync(Buffer.from(content, 'latin1'));
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(8, 8);
+    local.writeUInt16LE(name.length, 26);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(8, 10);
+    central.writeUInt32LE(data.length, 20);
+    central.writeUInt16LE(name.length, 28);
+    central.writeUInt32LE(offset, 42);
+    locals.push(local, Buffer.from(name), data);
+    centrals.push(central, Buffer.from(name));
+    offset += 30 + name.length + data.length;
+  }
   const end = Buffer.alloc(22);
   end.writeUInt32LE(0x06054b50, 0);
-  end.writeUInt16LE(1, 10);
-  end.writeUInt32LE(30 + name.length + data.length, 16);
-  return Buffer.concat([local, Buffer.from(name), data, central, Buffer.from(name), end]);
+  end.writeUInt16LE(Object.keys(files).length, 10);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, ...centrals, end]);
 }
 
+const letters = (i: number) => String.fromCharCode(65 + Math.floor(i / 26)) + String.fromCharCode(65 + (i % 26));
 const fcaCsv = () => ['CNPJ_Companhia;Data_Referencia;Codigo_Negociacao', '11.111.111/0001-11;2026-01-01;BOAA3', '22.222.222/0001-22;2026-01-01;BANC4', ...Array.from({ length: 120 }, (_, i) => `${i}-X;2026-01-01;EX${String.fromCharCode(65 + Math.floor(i / 26))}${String.fromCharCode(65 + (i % 26))}3`)].join('\r\n');
 const ipeCsv = () => ['CNPJ_Companhia;Nome_Companhia;Categoria;Tipo;Assunto;Data_Entrega;Link_Download',
   '11.111.111/0001-11;BOAA;Fato Relevante;;Revisão das projeções;2026-12-01;https://www.rad.cvm.gov.br/ENET/x?1',
   '11.111.111/0001-11;BOAA;Fato Relevante;;Antigo;2026-01-01;https://www.rad.cvm.gov.br/ENET/x?2',
   '11.111.111/0001-11;BOAA;Assembleia;;Edital;2026-12-02;https://www.rad.cvm.gov.br/ENET/x?3',
   ...Array.from({ length: 120 }, (_, i) => `${i}-X;EX;Comunicado ao Mercado;;Aquisição de participação relevante;2026-11-10;http://www.rad.cvm.gov.br/ENET/y?${i}`)].join('\r\n');
+
+const COMPANIES = ['11.111.111/0001-11', '22.222.222/0001-22', ...Array.from({ length: 120 }, (_, i) => `${i}-X`)];
+const DRE_HEAD = 'CNPJ_CIA;DT_REFER;VERSAO;DENOM_CIA;CD_CVM;GRUPO_DFP;MOEDA;ESCALA_MOEDA;ORDEM_EXERC;DT_INI_EXERC;DT_FIM_EXERC;CD_CONTA;DS_CONTA;VL_CONTA;ST_CONTA_FIXA';
+/** Linhas de receita e lucro de cada empresa para os períodos dados: [início, fim, receita, lucro]. */
+const dre = (periods: (cnpj: string) => [string, string, number, number][]) => [DRE_HEAD, ...COMPANIES.flatMap((c) => periods(c).flatMap(([a, b, revenue, profit]) => [
+  `${c};${b};1;EX;1;DF Consolidado;REAL;MIL;ÚLTIMO;${a};${b};3.01;Receita de Venda de Bens e/ou Serviços;${revenue}.0000000000;S`,
+  `${c};${b};1;EX;1;DF Consolidado;REAL;MIL;ÚLTIMO;${a};${b};3.11.01;Atribuído a Sócios da Empresa Controladora;${profit}.0000000000;S`,
+]))].join('\r\n');
+const docs = (date: string) => ['CNPJ_CIA;DT_REFER;VERSAO;DENOM_CIA;CD_CVM;CATEG_DOC;ID_DOC;DT_RECEB;LINK_DOC', ...COMPANIES.map((c) => `${c};${date};1;EX;1;ITR;1;2026-11-01;http://www.rad.cvm.gov.br/ENET/itr?1`)].join('\r\n');
+/** BOAA3 piora no último trimestre; as outras crescem. Margem sempre perto de 10%. */
+const itr = () => dre((c) => [
+  ['2026-07-01', '2026-09-30', 1100, c.startsWith('11.') ? 50 : 120], ['2026-04-01', '2026-06-30', 1000, 110], ['2026-01-01', '2026-03-31', 950, 95],
+  ['2025-07-01', '2025-09-30', 900, 90], ['2025-01-01', '2025-09-30', 2700, 270],
+]);
+const dfp = (y: number) => dre(() => [[`${y}-01-01`, `${y}-12-31`, 3600, 360], [`${y - 1}-01-01`, `${y - 1}-12-31`, 3400, 340]]);
+
+const FUNDS = ['TIJO', 'PAPE', 'ARMA', 'VAZI', ...Array.from({ length: 60 }, (_, i) => `FI${letters(i)}`)];
+const fiiMonthly = () => ({
+  'inf_mensal_fii_geral_2026.csv': ['CNPJ_Fundo_Classe;Data_Referencia;Codigo_ISIN;Mercado_Negociacao_Bolsa', ...FUNDS.map((t) => `${t}-C;2026-11-01;BR${t}CTF000;S`)].join('\r\n'),
+  'inf_mensal_fii_ativo_passivo_2026.csv': ['CNPJ_Fundo_Classe;Data_Referencia;Total_Investido;Direitos_Bens_Imoveis;FII;Acoes_Sociedades_Atividades_FII;Cotas_Sociedades_Atividades_FII;CRI_CRA',
+    ...FUNDS.map((t) => `${t}-C;2026-11-01;1000;${t === 'PAPE' ? 20 : 900};50;50;0;${t === 'PAPE' ? 880 : 0}`)].join('\r\n'),
+});
+const fiiQuarterly = () => ({
+  'inf_trimestral_fii_imovel_2026.csv': ['CNPJ_Fundo_Classe;Data_Referencia;Classe;Area;Percentual_Vacancia', ...FUNDS.flatMap((t) => [
+    `${t}-C;2026-09-30;Imóveis para renda acabados;3000;0`, `${t}-C;2026-09-30;Imóveis para renda acabados;1000;${t === 'TIJO' ? '0.08' : '0'}`, `${t}-C;2026-06-30;Imóveis para renda acabados;4000;${t === 'TIJO' ? '0.4' : '0'}`,
+  ])].join('\r\n'),
+});
+const CVM_FILES: Record<string, () => Record<string, string>> = {
+  [cvmUrl('FCA', 2026)]: () => ({ 'fca_cia_aberta_valor_mobiliario_2026.csv': fcaCsv() }),
+  [cvmUrl('IPE', 2026)]: () => ({ 'ipe_cia_aberta_2026.csv': ipeCsv() }),
+  [cvmUrl('ITR', 2026)]: () => ({ 'itr_cia_aberta_2026.csv': docs('2026-09-30'), 'itr_cia_aberta_DRE_con_2026.csv': itr() }),
+  [cvmUrl('DFP', 2025)]: () => ({ 'dfp_cia_aberta_2025.csv': docs('2025-12-31'), 'dfp_cia_aberta_DRE_con_2025.csv': dfp(2025) }),
+  [cvmUrl('DFP', 2023)]: () => ({ 'dfp_cia_aberta_2023.csv': docs('2023-12-31'), 'dfp_cia_aberta_DRE_con_2023.csv': dfp(2023) }),
+  [cvmUrl('INF_MENSAL', 2026)]: fiiMonthly,
+  [cvmUrl('INF_TRIMESTRAL', 2026)]: fiiQuarterly,
+};
 
 /** `fetch` falso: devolve as páginas acima; as fontes em `down` respondem 503. */
 export function fakeMarket(down: (keyof typeof SOURCES | 'detail' | 'cvm')[] = []): typeof fetch {
@@ -106,8 +153,7 @@ export function fakeMarket(down: (keyof typeof SOURCES | 'detail' | 'cvm')[] = [
     const url = String(input);
     const ticker = /papel=(\w+)$/.exec(url)?.[1];
     if (ticker && url === detailUrl(ticker)) return down.includes('detail') ? new Response('', { status: 503 }) : latin1(ticker.endsWith('11') ? fiiDetail(ticker) : stockDetail(ticker));
-    if (url === cvmUrl('FCA', 2026)) return down.includes('cvm') ? new Response('', { status: 503 }) : new Response(new Uint8Array(zip('fca_cia_aberta_valor_mobiliario_2026.csv', fcaCsv())));
-    if (url === cvmUrl('IPE', 2026)) return down.includes('cvm') ? new Response('', { status: 503 }) : new Response(new Uint8Array(zip('ipe_cia_aberta_2026.csv', ipeCsv())));
+    if (CVM_FILES[url]) return down.includes('cvm') ? new Response('', { status: 503 }) : new Response(new Uint8Array(zip(CVM_FILES[url]())));
     const key = (Object.keys(SOURCES) as (keyof typeof SOURCES)[]).find((k) => SOURCES[k] === String(input));
     if (!key || down.includes(key)) return new Response('fora do ar', { status: 503 });
     switch (key) {

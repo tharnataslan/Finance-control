@@ -7,6 +7,8 @@ import { finalScore, pace, pickHighlight, readResearch } from '../src/domain/val
 import { parseDetail, parseFiis, parseNumberBR, parseStocks, treasuryReader } from '../src/domain/valuation/parse';
 import { costOfEquity, incomeTaxRate, intrinsicValue, netAnnualReturn, rankFiis, rankStocks, regression } from '../src/domain/valuation/rules';
 import type { FiiQuote, Macro, StockQuote } from '../src/domain/valuation/types';
+import { monthsBefore, quarter, summarize, type Period } from '../src/domain/valuation/statements';
+import { portfolios } from '../server/cvm';
 import { detailHtml, fakeMarket, fiisHtml, stocksHtml, treasuryCsv, zip } from './marketFixtures';
 
 const NOW = new Date('2026-12-22T15:00:00Z');
@@ -143,6 +145,65 @@ describe('busca completa', () => {
   });
 });
 
+describe('balanços e carteiras da CVM', () => {
+  const per = (start: string, end: string, revenue: number, profit: number): Period => ({ start, end, revenue, profit });
+  // Formato real: ITR traz o trimestre e o acumulado; o 4º trimestre só existe como ano menos nove meses.
+  const base = [
+    per('2026-07-01', '2026-09-30', 100, 20), per('2026-04-01', '2026-06-30', 100, 30), per('2026-01-01', '2026-03-31', 100, 25),
+    per('2025-07-01', '2025-09-30', 80, 16), per('2025-01-01', '2025-09-30', 240, 48), per('2025-01-01', '2025-12-31', 340, 73),
+    per('2024-01-01', '2024-12-31', 300, 30), per('2023-01-01', '2023-12-31', 300, 30), per('2022-01-01', '2022-12-31', 300, 30),
+  ];
+  it('trimestre isolado, 4º trimestre por diferença e fim de mês', () => {
+    expect(monthsBefore('2026-05-31', 3)).toBe('2026-02-28');
+    expect(quarter(base, '2025-12-31', 'profit')).toBe(25);
+    expect(quarter(base, '2024-12-31', 'profit')).toBeNull();
+  });
+  it('compara com o trimestre anterior e com o ano passado, e mede o lucro normal pela margem', () => {
+    const s = summarize(base, 'https://x')!;
+    expect(s.profit).toEqual({ now: 20, previous: 30, yearAgo: 16 });
+    // 12 meses: lucro 100 sobre receita 400 = 25%. Anos: 21,47%, 10%, 10%, 10%.
+    expect(s.normalProfit).toBeCloseTo((0.25 + 73 / 340 + 0.3) / 5 / 0.25, 10);
+    expect(summarize(base.slice(0, 7), 'https://x')!.normalProfit).toBeUndefined();
+  });
+  it('lucro de pico derruba o valor estimado; lucro abaixo do normal não o aumenta', () => {
+    const value = (normalProfit?: number) => rankStocks([stock({ normalProfit }), stock({ ticker: 'BBBB3', pl: 12 })], macro).find((r) => r.id === 'AAAA3')!;
+    expect(value(0.5).fairValue!).toBeLessThan(value(1).fairValue! * 0.6);
+    expect(value(3).fairValue).toBe(value(1).fairValue);
+    expect(value(0.5).checks.find((c) => c.label === 'Lucro dentro do normal')).toMatchObject({ ok: false, actual: '100% acima da média de 5 anos' });
+  });
+  it('lucro não cresce no modelo mais do que a receita cresceu', () => {
+    expect(intrinsicValue(stock({ revenueGrowth5y: 3 }), macro)!.growth).toBe(3);
+    expect(intrinsicValue(stock({ revenueGrowth5y: -2 }), macro)!.growth).toBe(0);
+  });
+  it('fundo com imóvel informado, mas cheio de CRI, é avaliado como papel; misto fica no meio', () => {
+    const required = (o: Partial<FiiQuote>) => { const [r] = rankFiis([fii(o)], macro); return (100 * 9) / r.fairValue!; };
+    expect(required({ segment: 'Multicategoria', properties: 1, propertyShare: 0.02, fundShare: 0.2 })).toBeCloseTo(14.5);
+    expect(required({ segment: 'Multicategoria', propertyShare: 0.6, fundShare: 0 })).toBeCloseTo(0.6 * 9 + 0.4 * 14.5);
+    expect(required({ segment: 'Logística', propertyShare: 0.2, fundShare: 0.75 })).toBeCloseTo(9);
+    expect(rankFiis([fii({ segment: 'Multicategoria' })], macro)[0].unverified).toBeTruthy();
+  });
+  it('lê carteira e vacância ponderada pela área', async () => {
+    const m = await portfolios(fakeMarket(), ['TIJO11', 'PAPE11', 'NADA11'], NOW);
+    expect(m.get('TIJO11')).toEqual({ date: '2026-11-01', propertyShare: 0.95, fundShare: 0.05, vacancy: [{ date: '2026-09-30', value: 2 }, { date: '2026-06-30', value: 40 }] });
+    expect(m.get('PAPE11')!.propertyShare).toBeCloseTo(0.07);
+    expect(m.has('NADA11')).toBe(false);
+  });
+  it('queda contra o trimestre anterior impede "promissor", mesmo acima do ano passado', () => {
+    const detail = parseDetail(detailHtml([['Cotação', '10,00', 'Data últ cot', '21/12/2026'], ['Últ balanço processado', '30/09/2026', '12 meses', '50,00%']]));
+    const trio = (now: number, previous: number, yearAgo: number) => ({ end: '2026-09-30', url: 'https://x', revenue: null, profit: { now, previous, yearAgo } });
+    const r = readResearch('acoes', 'PETR4', detail, 'https://x', '2026-12-22', { statements: trio(39.75e9, 52.445e9, 32.705e9) });
+    expect(r.facts[0]).toMatchObject({ tone: 'bad', source: 'CVM', text: 'Lucro de R$ 39,8 bi no trimestre: caiu 24% contra o trimestre anterior e subiu 22% contra o mesmo trimestre do ano passado.' });
+    expect(r.outlook).toBe('estavel');
+    expect(readResearch('acoes', 'PETR4', detail, 'https://x', '2026-12-22', { statements: trio(40e9, 38e9, 32e9) }).outlook).toBe('promissor');
+  });
+  it('mudança brusca de vacância aparece como ponto fraco do fundo', async () => {
+    const s = await scan(fakeMarket(), NOW);
+    const t = s.rankings.fiis!.items.find((r) => r.id === 'TIJO11')!;
+    expect(t.research!.facts.map((f) => f.text).join()).toMatch(/2,0% da área em 30\/09\/2026, contra 40,0% em 30\/06\/2026/);
+    for (const k of ['acoes', 'fiis'] as const) expect(s.rankings[k]!.highlight!.risk).toBeTruthy();
+  });
+});
+
 describe('pesquisa recente e destaques', () => {
   const page = (o: Partial<Record<'lucro' | 'ano' | 'balanco', string>> = {}) => parseDetail(detailHtml([
     ['Papel', 'AAAA3', 'Cotação', '10,00'], ['Empresa', 'AAAA ON NM', 'Data últ cot', '21/12/2026'], ['Setor', 'Bancos', 'Últ balanço processado', o.balanco ?? '30/09/2026'],
@@ -169,7 +230,7 @@ describe('pesquisa recente e destaques', () => {
   });
   it('página em outro formato é recusada', () => expect(() => parseDetail('<html>bloqueado</html>')).toThrow());
   it('lê o ZIP da CVM e recusa arquivo inválido', () => {
-    expect(unzip(zip('a.csv', 'ação;1'), (n) => n === 'a.csv').toString('latin1')).toBe('ação;1');
+    expect(unzip(zip({ 'outro.csv': 'x', 'a.csv': 'ação;1' }), (n) => n === 'a.csv').toString('latin1')).toBe('ação;1');
     expect(() => unzip(Buffer.from('<html>'), () => true)).toThrow(/ZIP/);
   });
   it('primeiro do ranking em queda perde o destaque, com a explicação', async () => {
@@ -178,7 +239,7 @@ describe('pesquisa recente e destaques', () => {
     expect(items[0].id).toBe('BOAA3');
     expect(items[0].research!.outlook).toBe('atencao');
     expect(highlight!.id).not.toBe('BOAA3');
-    expect(highlight!.why[0]).toMatch(/BOAA3 tem nota maior.*caiu 69%/);
+    expect(highlight!.why[0]).toMatch(/BOAA3 tem nota maior.*caiu 55% contra o trimestre anterior.*caiu 69%/);
     expect(items[0].research!.filings).toEqual([{ text: 'Fato Relevante: Revisão das projeções', tone: 'neutral', source: 'CVM', date: '2026-12-01', url: 'https://www.rad.cvm.gov.br/ENET/x?1' }]);
     const finalists = items.filter((r) => r.research);
     expect(finalists).toHaveLength(10);

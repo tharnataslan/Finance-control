@@ -18,6 +18,8 @@ export interface StockQuote {
   /** Dívida sobre patrimônio, em número de vezes (pode ser negativa quando a fonte informa dívida líquida). */
   debtToEquity: number;
   revenueGrowth5y: number;
+  /** Lucro normal ÷ lucro de 12 meses, pela margem média dos últimos anos (CVM). Abaixo de 1 = lucro acima do normal. */
+  normalProfit?: number;
 }
 
 export interface FiiQuote {
@@ -32,6 +34,10 @@ export interface FiiQuote {
   properties: number;
   capRate: number;
   vacancy: number;
+  /** Parte da carteira em imóveis, de 0 a 1, pelo informe mensal da CVM. */
+  propertyShare?: number;
+  /** Parte em cotas de outros FIIs. */
+  fundShare?: number;
 }
 
 export type BondKind = 'selic' | 'prefixado' | 'ipca';
@@ -126,6 +132,8 @@ export interface Ranked {
   metrics: Metric[];
   checks: Check[];
   research?: Research;
+  /** Falta um dado essencial: aparece na lista, mas não pode ser destaque. */
+  unverified?: string;
   reasons: string[];
   cautions: string[];
   price: number | null;
@@ -148,7 +156,7 @@ export interface Ranking {
 }
 
 export interface InvestmentScan {
-  version: 2;
+  version: 3;
   generatedAt: string;
   macro: Macro;
   rankings: Partial<Record<AssetClass, Ranking>>;

@@ -258,9 +258,10 @@ function Notes({ title, items }: { title: string; items: string[] }) {
 
 const HELP: { title: string; items: string[] }[] = [
   { title: 'Destaques', items: [
-    'O app pesquisa as 10 ações e os 8 fundos com maior nota: resultado do último trimestre, preço em 12 meses e comunicados na CVM.',
-    'Quem piorou perde pontos. Lucro ou caixa 40% abaixo da média, ou queda de 45% no preço, tira o ativo da disputa enquanto houver opção melhor.',
-    'O último trimestre é comparado com a média de 12 meses. Em setores sazonais, como varejo, isso pode enganar.',
+    'O app pesquisa as 10 ações e os 8 fundos com maior nota: balanço oficial na CVM, preço em 12 meses e comunicados.',
+    'O último trimestre é comparado com o anterior e com o mesmo trimestre do ano passado. Quem piorou perde pontos.',
+    'Se o lucro de 12 meses está acima da média de 5 anos, a conta do valor usa a média, para não confiar em um pico.',
+    'Fundos são avaliados pela carteira que informam à CVM: imóveis, papéis de crédito ou uma mistura.',
   ] },
   { title: 'Ações', items: [
     'Valor estimado x preço (35%): fluxo de caixa descontado em dois estágios. O lucro cresce conforme o ROE e a parcela reinvestida, e é trazido a hoje pelo juro longo mais um prêmio de risco.',

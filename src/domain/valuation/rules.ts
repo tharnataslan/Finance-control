@@ -16,6 +16,8 @@ export const ASSUMPTIONS = {
   highGrowthYears: 5,
   /** Teto do crescimento do lucro na fase inicial. */
   maxGrowth: 15,
+  /** Queda do lucro usada no teste de folga do preço. */
+  profitShock: 30,
   /** Crescimento real na perpetuidade, somado à inflação esperada, e o teto da soma. */
   terminalRealGrowth: 1,
   maxTerminalGrowth: 5,
@@ -75,18 +77,20 @@ export function costOfEquity(q: StockQuote, macro: Macro): number {
 
 /**
  * Fluxo de caixa do acionista descontado em dois estágios, por ação.
- * Crescimento = ROE × parcela do lucro reinvestida; para crescer é preciso reinvestir, então o caixa
+ * `factor` testa um lucro menor que o informado.
+ * Crescimento = ROE × parcela do lucro reinvestida, sem passar do que a receita cresceu em 5 anos; para crescer é preciso reinvestir, então o caixa
  * distribuível é lucro × (1 − g/ROE). Na perpetuidade o retorno converge para o custo de capital
  * (sem ganho extraordinário eterno) e o crescimento nunca passa do juro longo.
  */
-export function intrinsicValue(q: StockQuote, macro: Macro): { value: number; ke: number; growth: number; terminalGrowth: number } | null {
+export function intrinsicValue(q: StockQuote, macro: Macro, factor = 1): { value: number; ke: number; growth: number; terminalGrowth: number } | null {
   if (q.pl <= 0 || q.pvp <= 0 || q.price <= 0) return null;
-  const eps = q.price / q.pl;
-  const roe = (q.pvp / q.pl) * 100;
-  const payout = clamp((q.dy * q.pl) / 100, 0, 1);
+  const pl = q.pl / factor;
+  const eps = q.price / pl;
+  const roe = (q.pvp / pl) * 100;
+  const payout = clamp((q.dy * pl) / 100, 0, 1);
   const ke = costOfEquity(q, macro);
   const terminalGrowth = Math.min(macro.expectedInflation + A.terminalRealGrowth, A.maxTerminalGrowth, macro.longNominalRate);
-  const growth = clamp(roe * (1 - payout), 0, A.maxGrowth);
+  const growth = clamp(Math.min(roe * (1 - payout), q.revenueGrowth5y), 0, A.maxGrowth);
   if (ke <= terminalGrowth) return null;
   const k = ke / 100;
   let earnings = eps;
@@ -100,6 +104,9 @@ export function intrinsicValue(q: StockQuote, macro: Macro): { value: number; ke
   return { value, ke, growth, terminalGrowth };
 }
 
+/** Troca o lucro de 12 meses pelo normal quando o atual está acima dele: P/L e ROE passam a refletir um ano comum. */
+const normalized = (q: StockQuote): StockQuote => ({ ...q, pl: q.pl / Math.min(1, q.normalProfit ?? 1) });
+
 export function rankStocks(quotes: StockQuote[], macro: Macro): Ranked[] {
   // Filtros mínimos: negociada, patrimônio positivo e lucro (sem lucro o modelo não se aplica).
   const eligible = quotes.filter((q) => q.price > 0 && q.liquidity >= A.minStockLiquidity && q.equity > 0 && q.pvp > 0 && q.pl > 0);
@@ -110,8 +117,9 @@ export function rankStocks(quotes: StockQuote[], macro: Macro): Ranked[] {
     const cur = best.get(root);
     if (!cur || q.liquidity > cur.liquidity) best.set(root, q);
   }
-  const list = [...best.values()];
+  const list = [...best.values()].map(normalized);
   if (!list.length) return [];
+  const reported = new Map(eligible.map((q) => [q.ticker, q.pl]));
 
   const plScore = lowerIsBetter(list.map((q) => q.pl));
   const evScore = lowerIsBetter(list.filter((q) => q.evEbitda > 0).map((q) => q.evEbitda));
@@ -126,9 +134,14 @@ export function rankStocks(quotes: StockQuote[], macro: Macro): Ranked[] {
       const iv = intrinsicValue(q, macro);
       if (!iv) return null;
       const fin = isFinancial(q);
+      const pl = reported.get(q.ticker)!;
+      const known = q.normalProfit !== undefined;
+      const peak = known ? (1 / q.normalProfit! - 1) * 100 : 0;
+      const roeName = peak >= 5 ? 'ROE com lucro normal' : 'ROE';
       const roe = (q.pvp / q.pl) * 100;
       const upside = (iv.value / q.price - 1) * 100;
-      const oddEarnings = q.pl < 3 || (!fin && q.netMargin > 60);
+      const stressed = intrinsicValue(q, macro, 1 - A.profitShock / 100)?.value ?? 0;
+      const oddEarnings = pl < 3 || (!fin && q.netMargin > 60);
       const expectedPvp = Math.exp(line.a + line.b * realRoe(q));
 
       let intrinsic = scale(upside, -60, 40);
@@ -154,33 +167,36 @@ export function rankStocks(quotes: StockQuote[], macro: Macro): Ranked[] {
       else cautions.push(`O modelo estima ${money(iv.value)} por ação, ${p(-upside, 0)} abaixo do preço: o mercado já espera mais crescimento do que o lucro atual sustenta.`);
       if (q.pvp < expectedPvp * 0.85) reasons.push(`P/VP de ${n(q.pvp, 2)}, menor que os ${n(expectedPvp, 2)} típicos de empresas com ROE parecido.`);
       else if (q.pvp > expectedPvp * 1.3) cautions.push(`P/VP de ${n(q.pvp, 2)}, maior que os ${n(expectedPvp, 2)} típicos de empresas com ROE parecido.`);
-      if (roe > iv.ke) reasons.push(`ROE de ${p(roe)}, acima do custo de capital de ${p(iv.ke)}: a empresa gera valor ao reinvestir.`);
-      else cautions.push(`ROE de ${p(roe)}, abaixo do custo de capital de ${p(iv.ke)}.`);
+      if (roe > iv.ke) reasons.push(`${roeName} de ${p(roe)}, acima do custo de capital de ${p(iv.ke)}: a empresa gera valor ao reinvestir.`);
+      else cautions.push(`${roeName} de ${p(roe)}, abaixo do custo de capital de ${p(iv.ke)}.`);
       if (q.dy >= 6) reasons.push(`Pagou ${p(q.dy)} do preço em dividendos nos últimos 12 meses.`);
       if (oddEarnings) cautions.push('O lucro parece fora do normal (ganho pontual ou setor cíclico), por isso a nota de preço foi limitada.');
-      else if (q.pl < 5) cautions.push(`P/L de ${n(q.pl)} é muito baixo: o lucro pode estar no pico do ciclo e cair. Veja o histórico antes de confiar no valor estimado.`);
+      if (peak >= 25) cautions.push(`O lucro de 12 meses está ${p(peak, 0)} acima do normal pela margem média de 5 anos. A conta usa o lucro normal.`);
+      else if (!known && !oddEarnings && pl < 5) cautions.push(`P/L de ${n(pl)} é muito baixo: o lucro pode estar no pico do ciclo e cair. Veja o histórico antes de confiar no valor estimado.`);
       if (q.dy > 12) cautions.push('Dividendo muito alto costuma ter parte extraordinária, que não se repete.');
       if (!fin && q.debtToEquity > 1.5) cautions.push(`Dívida de ${n(q.debtToEquity)} vez(es) o patrimônio.`);
       if (q.revenueGrowth5y < 0) cautions.push(`Receita encolheu ${p(-q.revenueGrowth5y)} ao ano em 5 anos.`);
 
       const checks: Check[] = [
-        { label: 'Rende mais do que custa', why: 'Uma empresa só cria valor quando o retorno sobre o patrimônio (ROE) passa do retorno que o investidor exige.', actual: `ROE ${p(roe)}`, target: `acima de ${p(iv.ke)}`, ok: roe > iv.ke },
+        { label: 'Rende mais do que custa', why: 'Uma empresa só cria valor quando o retorno sobre o patrimônio (ROE) passa do retorno que o investidor exige.', actual: `${roeName} ${p(roe)}`, target: `acima de ${p(iv.ke)}`, ok: roe > iv.ke },
         { label: 'Preço abaixo do valor', why: 'Comprar abaixo do valor estimado dá margem para erro na conta.', actual: money(q.price), target: `abaixo de ${money(iv.value)}`, ok: upside > 0 },
+        { label: 'Aguenta um lucro menor', why: `Se o lucro atual for de pico, ele cai. O preço ainda precisa valer a pena com ${A.profitShock}% a menos.`, actual: `valeria ${money(stressed)}`, target: `${money(q.price)} ou mais`, ok: stressed >= q.price },
         { label: 'Barata para o que rende', why: 'P/VP baixo só é bom quando o ROE não é baixo também. Aqui a comparação já desconta isso.', actual: `P/VP ${n(q.pvp, 2)}`, target: `até ${n(expectedPvp, 2)}`, ok: q.pvp <= expectedPvp },
         ...(fin ? [] : [{ label: 'Dívida sob controle', why: 'Dívida alta aumenta o risco e consome o lucro quando o juro está alto.', actual: `${n(q.debtToEquity, 2)} vez o patrimônio`, target: 'até 1 vez', ok: q.debtToEquity <= 1 }]),
         { label: 'Receita cresce mais que a inflação', why: 'Crescimento real sustenta o lucro dos próximos anos.', actual: `${p(q.revenueGrowth5y)} ao ano em 5 anos`, target: `acima de ${p(macro.ipca12m)}`, ok: q.revenueGrowth5y > macro.ipca12m },
-        { label: 'Lucro dentro do normal', why: 'P/L muito baixo costuma ser lucro passageiro, no pico do ciclo.', actual: `P/L ${n(q.pl)}`, target: 'P/L de 5 ou mais', ok: q.pl >= 5 && !oddEarnings },
+        { label: 'Lucro dentro do normal', why: 'Lucro muito acima da média costuma ser passageiro, no pico do ciclo.', actual: !known ? `P/L ${n(pl)}` : peak >= 5 ? `${p(peak, 0)} acima da média de 5 anos` : 'dentro da média de 5 anos', target: known ? 'até 25% acima' : 'P/L de 5 ou mais', ok: !oddEarnings && (known ? peak <= 25 : pl >= 5) },
         { label: 'Fácil de comprar e vender', why: 'Com pouca negociação, é difícil sair sem perder no preço.', actual: `${bigMoney(q.liquidity)} por dia`, target: 'R$ 10 mi ou mais', ok: q.liquidity >= 10_000_000 },
       ];
 
       return {
         checks,
-        id: q.ticker, title: q.ticker, subtitle: `P/L ${n(q.pl)} · DY ${p(q.dy)}`,
+        id: q.ticker, title: q.ticker, subtitle: `P/L ${n(pl)} · DY ${p(q.dy)}`,
         score: total(parts), parts, reasons, cautions, price: q.price, fairValue: iv.value, upside,
         metrics: [
-          { label: 'P/L', value: n(q.pl) }, { label: 'P/VP', value: n(q.pvp, 2) },
+          { label: 'P/L', value: n(pl) }, { label: 'P/VP', value: n(q.pvp, 2) },
           ...(fin ? [] : [{ label: 'EV/EBITDA', value: n(q.evEbitda) }, { label: 'ROIC', value: p(q.roic) }, { label: 'Dívida/patrimônio', value: n(q.debtToEquity, 2) }]),
-          { label: 'ROE', value: p(roe) }, { label: 'Dividendos (12 meses)', value: p(q.dy) },
+          { label: roeName, value: p(roe) }, { label: 'Dividendos (12 meses)', value: p(q.dy) },
+          { label: `Valor se o lucro cair ${A.profitShock}%`, value: money(stressed) },
           { label: 'Crescimento usado no modelo', value: `${p(iv.growth)} ao ano` },
           { label: 'Retorno exigido', value: `${p(iv.ke)} ao ano` },
           { label: 'Negociação por dia', value: bigMoney(q.liquidity) },
@@ -193,8 +209,19 @@ export function rankStocks(quotes: StockQuote[], macro: Macro): Ranked[] {
 
 /* ------------------------------ Fundos imobiliários ------------------------------ */
 
-/** Fundos sem imóveis próprios (recebíveis, fundos de fundos): o rendimento já inclui a inflação. */
-export const isPaperFii = (q: FiiQuote) => /t[ií]tulos/i.test(q.segment) || (q.properties === 0 && q.capRate === 0);
+const VAGUE_SEGMENT = /multi|outros|h[ií]brido|n[aã]o informado/i;
+
+/**
+ * Parte da carteira em imóveis, de 0 a 1, pela CVM. Cotas de outros FIIs contam como imóveis só quando o
+ * segmento do fundo é de imóveis (galpões, lojas...). Sem a CVM, vale o que a fonte de cotações indica.
+ */
+export function propertyShare(q: FiiQuote): number {
+  const securities = /t[ií]tulos/i.test(q.segment);
+  if (q.propertyShare === undefined) return securities || (q.properties === 0 && q.capRate === 0) ? 0 : 1;
+  return Math.min(1, q.propertyShare + (securities || VAGUE_SEGMENT.test(q.segment) ? 0 : q.fundShare ?? 0));
+}
+/** Fundos de papel (recebíveis, fundos de fundos): o rendimento já inclui a inflação. */
+export const isPaperFii = (q: FiiQuote) => propertyShare(q) < 0.5;
 
 /** Renda sustentável: o menor entre o que foi distribuído e o que o fundo gerou (FFO), quando os dois existem. */
 export const sustainableYield = (q: FiiQuote) => (q.ffoYield > 0 ? Math.min(q.dy, q.ffoYield) : q.dy);
@@ -206,7 +233,11 @@ export function rankFiis(quotes: FiiQuote[], macro: Macro): Ranked[] {
       const paper = isPaperFii(q);
       const income = sustainableYield(q);
       // Imóveis: aluguel acompanha a inflação, então a exigência é real. Papéis: exigência nominal.
-      const required = paper ? macro.longNominalRate + A.paperFiiPremium : macro.longRealRate + A.propertyFiiPremium;
+      // Carteira mista: a exigência acompanha a parte de cada um.
+      const exact = propertyShare(q);
+      const share = exact >= 0.9 ? 1 : exact <= 0.1 ? 0 : exact;
+      const required = share * (macro.longRealRate + A.propertyFiiPremium) + (1 - share) * (macro.longNominalRate + A.paperFiiPremium);
+      const unverified = q.propertyShare === undefined && VAGUE_SEGMENT.test(q.segment);
       const fairValue = q.price * (income / required);
       const upside = (income / required - 1) * 100;
       const vacancy = clamp(q.vacancy, 0, 100);
@@ -232,7 +263,7 @@ export function rankFiis(quotes: FiiQuote[], macro: Macro): Ranked[] {
 
       const reasons: string[] = [];
       const cautions: string[] = [];
-      const kind = paper ? 'nominal' : 'acima da inflação';
+      const kind = share === 0 ? 'nominal' : share === 1 ? 'acima da inflação' : 'média entre imóveis e papéis';
       if (income >= required) reasons.push(`Renda de ${p(income)} ao ano, acima dos ${p(required)} (${kind}) exigidos para o risco.`);
       else cautions.push(`Renda de ${p(income)} ao ano, abaixo dos ${p(required)} (${kind}) exigidos para o risco.`);
       if (q.pvp < 0.95) reasons.push(`Negociado a ${n(q.pvp, 2)} do valor patrimonial.`);
@@ -242,10 +273,13 @@ export function rankFiis(quotes: FiiQuote[], macro: Macro): Ranked[] {
       if (!paper && q.properties > 0 && q.properties <= 2) cautions.push('Depende de um ou dois imóveis.');
       if (ffoGap) cautions.push('Distribuiu mais do que gerou de caixa (FFO): o rendimento pode cair.');
       if (trap) cautions.push('Rendimento ou desconto fora do normal costuma indicar problema na carteira, por isso a nota foi limitada.');
-      if (paper) cautions.push('Sem imóveis informados na fonte: tratado como fundo de papel, em que parte da renda só repõe a inflação.');
+      if (q.pvp < 0.65) cautions.push('Desconto grande sobre o patrimônio: o mercado pode ver um problema ou duvidar da avaliação dos bens.');
+      if (q.propertyShare !== undefined && share < 1) cautions.push(`${p((1 - exact) * 100, 0)} da carteira está em papéis de crédito ou cotas de outros fundos, em que parte da renda só repõe a inflação.`);
+      if (unverified) cautions.push('Não foi possível confirmar na CVM se o fundo tem imóveis ou papéis.');
+      if (paper && q.propertyShare === undefined) cautions.push('Sem imóveis informados na fonte: tratado como fundo de papel, em que parte da renda só repõe a inflação.');
 
       const checks: Check[] = [
-        { label: 'Renda paga o risco', why: 'O fundo precisa render mais que um título do Tesouro, que não tem risco de imóvel nem de inquilino.', actual: `${p(income)} ao ano`, target: `acima de ${p(required)}${paper ? '' : ' mais inflação'}`, ok: income >= required },
+        { label: 'Renda paga o risco', why: 'O fundo precisa render mais que um título do Tesouro, que não tem risco de imóvel nem de inquilino.', actual: `${p(income)} ao ano`, target: `acima de ${p(required)}${share === 1 ? ' mais inflação' : ''}`, ok: income >= required },
         ...(q.ffoYield > 0 ? [{ label: 'Distribui só o que gera', why: 'Se paga mais do que gera, o rendimento atual não se mantém.', actual: `paga ${p(q.dy)}, gera ${p(q.ffoYield)}`, target: 'gerar pelo menos o que paga', ok: !ffoGap }] : []),
         { label: 'Preço até o valor patrimonial', why: 'P/VP abaixo de 1 é comprar os bens com desconto. Abaixo de 0,5 costuma ser sinal de problema.', actual: `P/VP ${n(q.pvp, 2)}`, target: 'de 0,50 a 1,00', ok: q.pvp >= 0.5 && q.pvp <= 1 },
         ...(paper ? [] : [
@@ -257,11 +291,11 @@ export function rankFiis(quotes: FiiQuote[], macro: Macro): Ranked[] {
 
       return {
         checks,
-        id: q.ticker, title: q.ticker, subtitle: `DY ${p(q.dy)} · ${q.segment}`,
+        id: q.ticker, title: q.ticker, subtitle: `DY ${p(q.dy)} · ${q.segment}`, ...(unverified ? { unverified: 'Carteira não confirmada na CVM.' } : {}),
         score: total(parts), parts, reasons, cautions, price: q.price, fairValue, upside,
         metrics: [
-          { label: 'Segmento', value: q.segment }, { label: 'Dividendos (12 meses)', value: p(q.dy) }, { label: 'FFO yield', value: q.ffoYield ? p(q.ffoYield) : '—' },
-          { label: 'Renda exigida', value: `${p(required)} (${paper ? 'nominal' : 'real'})` }, { label: 'P/VP', value: n(q.pvp, 2) },
+          { label: 'Segmento', value: q.segment }, ...(q.propertyShare !== undefined ? [{ label: 'Carteira em imóveis', value: p(exact * 100, 0) }] : []), { label: 'Dividendos (12 meses)', value: p(q.dy) }, { label: 'FFO yield', value: q.ffoYield ? p(q.ffoYield) : '—' },
+          { label: 'Renda exigida', value: `${p(required)} (${kind})` }, { label: 'P/VP', value: n(q.pvp, 2) },
           ...(paper ? [] : [{ label: 'Vacância', value: p(vacancy) }, { label: 'Imóveis', value: String(q.properties) }]),
           { label: 'Valor de mercado', value: bigMoney(q.marketValue) }, { label: 'Negociação por dia', value: bigMoney(q.liquidity) },
         ],
