@@ -18,6 +18,10 @@ export const ASSUMPTIONS = {
   maxGrowth: 15,
   /** Queda do lucro usada no teste de folga do preço. */
   profitShock: 30,
+  /** Menor perda de renda usada no teste dos FIIs (0,1 = 10%). */
+  fiiIncomeShock: 0.1,
+  /** Nota mínima para um ativo passar com folga. */
+  solidScore: 65,
   /** Crescimento real na perpetuidade, somado à inflação esperada, e o teto da soma. */
   terminalRealGrowth: 1,
   maxTerminalGrowth: 5,
@@ -178,13 +182,13 @@ export function rankStocks(quotes: StockQuote[], macro: Macro): Ranked[] {
       if (q.revenueGrowth5y < 0) cautions.push(`Receita encolheu ${p(-q.revenueGrowth5y)} ao ano em 5 anos.`);
 
       const checks: Check[] = [
-        { label: 'Rende mais do que custa', why: 'Uma empresa só cria valor quando o retorno sobre o patrimônio (ROE) passa do retorno que o investidor exige.', actual: `${roeName} ${p(roe)}`, target: `acima de ${p(iv.ke)}`, ok: roe > iv.ke },
-        { label: 'Preço abaixo do valor', why: 'Comprar abaixo do valor estimado dá margem para erro na conta.', actual: money(q.price), target: `abaixo de ${money(iv.value)}`, ok: upside > 0 },
-        { label: 'Aguenta um lucro menor', why: `Se o lucro atual for de pico, ele cai. O preço ainda precisa valer a pena com ${A.profitShock}% a menos.`, actual: `valeria ${money(stressed)}`, target: `${money(q.price)} ou mais`, ok: stressed >= q.price },
+        { core: true, label: 'Rende mais do que custa', why: 'Uma empresa só cria valor quando o retorno sobre o patrimônio (ROE) passa do retorno que o investidor exige.', actual: `${roeName} ${p(roe)}`, target: `acima de ${p(iv.ke)}`, ok: roe > iv.ke },
+        { core: true, label: 'Preço abaixo do valor', why: 'Comprar abaixo do valor estimado dá margem para erro na conta.', actual: money(q.price), target: `abaixo de ${money(iv.value)}`, ok: upside > 0 },
+        { core: true, label: 'Aguenta um lucro menor', why: `Se o lucro atual for de pico, ele cai. O preço ainda precisa valer a pena com ${A.profitShock}% a menos.`, actual: `valeria ${money(stressed)}`, target: `${money(q.price)} ou mais`, ok: stressed >= q.price },
         { label: 'Barata para o que rende', why: 'P/VP baixo só é bom quando o ROE não é baixo também. Aqui a comparação já desconta isso.', actual: `P/VP ${n(q.pvp, 2)}`, target: `até ${n(expectedPvp, 2)}`, ok: q.pvp <= expectedPvp },
-        ...(fin ? [] : [{ label: 'Dívida sob controle', why: 'Dívida alta aumenta o risco e consome o lucro quando o juro está alto.', actual: `${n(q.debtToEquity, 2)} vez o patrimônio`, target: 'até 1 vez', ok: q.debtToEquity <= 1 }]),
+        ...(fin ? [] : [{ core: true, label: 'Dívida sob controle', why: 'Dívida alta aumenta o risco e consome o lucro quando o juro está alto.', actual: `${n(q.debtToEquity, 2)} vez o patrimônio`, target: 'até 1 vez', ok: q.debtToEquity <= 1 }]),
         { label: 'Receita cresce mais que a inflação', why: 'Crescimento real sustenta o lucro dos próximos anos.', actual: `${p(q.revenueGrowth5y)} ao ano em 5 anos`, target: `acima de ${p(macro.ipca12m)}`, ok: q.revenueGrowth5y > macro.ipca12m },
-        { label: 'Lucro dentro do normal', why: 'Lucro muito acima da média costuma ser passageiro, no pico do ciclo.', actual: !known ? `P/L ${n(pl)}` : peak >= 5 ? `${p(peak, 0)} acima do normal` : 'dentro do normal de 5 anos', target: known ? 'até 25% acima' : 'P/L de 5 ou mais', ok: !oddEarnings && (known ? peak <= 25 : pl >= 5) },
+        { core: true, label: 'Lucro dentro do normal', why: 'Lucro muito acima da média costuma ser passageiro, no pico do ciclo.', actual: !known ? `P/L ${n(pl)}` : peak >= 5 ? `${p(peak, 0)} acima do normal` : 'dentro do normal de 5 anos', target: known ? 'até 25% acima' : 'P/L de 5 ou mais', ok: !oddEarnings && (known ? peak <= 25 : pl >= 5) },
         { label: 'Fácil de comprar e vender', why: 'Com pouca negociação, é difícil sair sem perder no preço.', actual: `${bigMoney(q.liquidity)} por dia`, target: 'R$ 10 mi ou mais', ok: q.liquidity >= 10_000_000 },
       ];
 
@@ -240,6 +244,8 @@ export function rankFiis(quotes: FiiQuote[], macro: Macro): Ranked[] {
       const unverified = q.propertyShare === undefined && VAGUE_SEGMENT.test(q.segment);
       const fairValue = q.price * (income / required);
       const upside = (income / required - 1) * 100;
+      // Teste de folga: perder um imóvel médio (ou 30% da renda, se o número não é informado); nos papéis, 10%.
+      const shock = Math.max(A.fiiIncomeShock, share * (q.properties > 0 ? 1 / q.properties : A.profitShock / 100) + (1 - share) * A.fiiIncomeShock);
       const vacancy = clamp(q.vacancy, 0, 100);
       const trap = q.dy > 18 || q.pvp < 0.5;
       const ffoGap = q.ffoYield > 0 && q.dy > q.ffoYield * 1.05;
@@ -279,11 +285,12 @@ export function rankFiis(quotes: FiiQuote[], macro: Macro): Ranked[] {
       if (paper && q.propertyShare === undefined) cautions.push('Sem imóveis informados na fonte: tratado como fundo de papel, em que parte da renda só repõe a inflação.');
 
       const checks: Check[] = [
-        { label: 'Renda paga o risco', why: 'O fundo precisa render mais que um título do Tesouro, que não tem risco de imóvel nem de inquilino.', actual: `${p(income)} ao ano`, target: `acima de ${p(required)}${share === 1 ? ' mais inflação' : ''}`, ok: income >= required },
-        ...(q.ffoYield > 0 ? [{ label: 'Distribui só o que gera', why: 'Se paga mais do que gera, o rendimento atual não se mantém.', actual: `paga ${p(q.dy)}, gera ${p(q.ffoYield)}`, target: 'gerar pelo menos o que paga', ok: !ffoGap }] : []),
-        { label: 'Preço até o valor patrimonial', why: 'P/VP abaixo de 1 é comprar os bens com desconto. Abaixo de 0,5 costuma ser sinal de problema.', actual: `P/VP ${n(q.pvp, 2)}`, target: 'de 0,50 a 1,00', ok: q.pvp >= 0.5 && q.pvp <= 1 },
+        { core: true, label: 'Renda paga o risco', why: 'O fundo precisa render mais que um título do Tesouro, que não tem risco de imóvel nem de inquilino.', actual: `${p(income)} ao ano`, target: `acima de ${p(required)}${share === 1 ? ' mais inflação' : ''}`, ok: income >= required },
+        ...(q.ffoYield > 0 ? [{ core: true, label: 'Distribui só o que gera', why: 'Se paga mais do que gera, o rendimento atual não se mantém.', actual: `paga ${p(q.dy)}, gera ${p(q.ffoYield)}`, target: 'gerar pelo menos o que paga', ok: !ffoGap }] : []),
+        { core: true, label: 'Preço até o valor patrimonial', why: 'P/VP abaixo de 1 é comprar os bens com desconto. Abaixo de 0,5 costuma ser sinal de problema.', actual: `P/VP ${n(q.pvp, 2)}`, target: 'de 0,50 a 1,00', ok: q.pvp >= 0.5 && q.pvp <= 1 },
+        { core: true, label: 'Aguenta perder renda', why: paper ? 'Um devedor pode atrasar. O preço ainda precisa valer a pena com um pouco menos de renda.' : 'Um inquilino grande pode sair. O preço ainda precisa valer a pena sem a renda de um imóvel médio.', actual: `valeria ${money(fairValue * (1 - shock))} com ${p(shock * 100, 0)} a menos`, target: `${money(q.price)} ou mais`, ok: fairValue * (1 - shock) >= q.price },
         ...(paper ? [] : [
-          { label: 'Imóveis ocupados', why: 'Imóvel vazio não paga aluguel e ainda gera despesa.', actual: `${p(vacancy)} vagos`, target: 'até 10%', ok: vacancy <= 10 },
+          { core: true, label: 'Imóveis ocupados', why: 'Imóvel vazio não paga aluguel e ainda gera despesa.', actual: `${p(vacancy)} vagos`, target: 'até 10%', ok: vacancy <= 10 },
           { label: 'Não depende de um imóvel só', why: 'Com vários imóveis, perder um inquilino pesa menos.', actual: `${q.properties} imóvel(is)`, target: '5 ou mais', ok: q.properties >= 5 },
         ]),
         { label: 'Fácil de comprar e vender', why: 'Com pouca negociação, é difícil sair sem perder no preço.', actual: `${bigMoney(q.liquidity)} por dia`, target: 'R$ 1 mi ou mais', ok: q.liquidity >= 1_000_000 },
@@ -313,11 +320,13 @@ export function incomeTaxRate(years: number): number {
   return days <= 180 ? 22.5 : days <= 360 ? 20 : days <= 720 ? 17.5 : 15;
 }
 
-/** Retorno anual depois do imposto (cobrado no fim) e da custódia. */
-export function netAnnualReturn(gross: number, years: number): number {
-  const g = (1 + (gross - A.custodyFee) / 100) ** years - 1;
-  return ((1 + g * (1 - incomeTaxRate(years) / 100)) ** (1 / years) - 1) * 100;
+/** Retorno anual depois do imposto (cobrado no fim) e da taxa anual. */
+export function netReturn(gross: number, years: number, taxRate: number, fee: number): number {
+  const g = (1 + (gross - fee) / 100) ** years - 1;
+  return ((1 + g * (1 - taxRate / 100)) ** (1 / years) - 1) * 100;
 }
+/** Retorno líquido no Tesouro Direto: imposto regressivo e custódia. */
+export const netAnnualReturn = (gross: number, years: number) => netReturn(gross, years, incomeTaxRate(years), A.custodyFee);
 
 export function rankBonds(quotes: BondQuote[], macro: Macro, today: string): Ranked[] {
   return quotes
@@ -366,6 +375,7 @@ export function rankBonds(quotes: BondQuote[], macro: Macro, today: string): Ran
       return {
         checks,
         id: `${q.kind}-${q.coupons ? 'juros-' : ''}${q.maturity}`, title: q.name.replace(' com Juros Semestrais', ''), subtitle: `${rateLabel} ao ano${q.coupons ? ' · juros semestrais' : ''}`,
+        bond: { kind: q.kind, rate: q.rate, maturity: q.maturity, coupons: q.coupons },
         score: total(parts), parts, reasons, cautions, price: q.unitPrice, fairValue: null, upside: null,
         metrics: [
           { label: 'Taxa', value: rateLabel }, { label: 'Vencimento', value: q.maturity.split('-').reverse().join('/') },

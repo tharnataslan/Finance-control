@@ -6,6 +6,7 @@ import { useUI } from '../app/ui';
 import type { AssetClass, Fact, Highlight, InvestmentScan, Outlook, Ranked, Ranking } from '../domain/valuation/types';
 import { Button, Empty, Row, Screen, Section, Segmented, Sheet, cx } from '../ui/kit';
 import { dateBR } from '../ui/format';
+import { MyMoney, OfferCheck } from '../components/InvestmentTools';
 
 const PAGE = 10;
 const CLASSES: AssetClass[] = ['acoes', 'fiis', 'renda-fixa'];
@@ -15,6 +16,7 @@ const OUTLOOK: Record<Outlook, { label: string; cls: string }> = {
   estavel: { label: 'Estável', cls: 'bg-accent/10 text-accent' },
   atencao: { label: 'Atenção', cls: 'bg-neg/10 text-neg' },
 };
+const NONE: Record<AssetClass, string> = { acoes: 'Nenhuma ação passou com folga', fiis: 'Nenhum fundo passou com folga', 'renda-fixa': 'Nenhum título passou com folga' };
 const TITLES: Record<AssetClass, string> = { acoes: 'Ações', fiis: 'Fundos imobiliários', 'renda-fixa': 'Tesouro Direto' };
 
 const pct = (v: number, d = 1) => `${v.toLocaleString('pt-BR', { minimumFractionDigits: d, maximumFractionDigits: d })}%`;
@@ -69,11 +71,13 @@ export function Investments() {
         </Section>
       )}
       {scan && <Highlights scan={scan} onOpen={setOpen} />}
+      {scan && <MyMoney bonds={scan.rankings['renda-fixa']?.items ?? []} onOpen={setOpen} />}
       {scan && (
         <Segmented label="Tipo de investimento" value={tab} onChange={(t) => go(`investimentos/${t}`)}
           options={[{ value: 'acoes', label: 'Ações' }, { value: 'fiis', label: 'FIIs' }, { value: 'renda-fixa', label: 'Renda fixa' }]} />
       )}
       {scan && !ranking && <Section title={TITLES[tab]}><Empty>Esta lista ainda não foi carregada. Tente atualizar de novo.</Empty></Section>}
+      {scan && tab === 'renda-fixa' && <OfferCheck macro={scan.macro} bonds={scan.rankings['renda-fixa']?.items ?? []} />}
       {ranking && <RankingList key={tab} title={TITLES[tab]} ranking={ranking} onOpen={setOpen} />}
 
       {scan && (
@@ -117,13 +121,14 @@ function Highlights({ scan, onOpen }: { scan: InvestmentScan; onOpen: (r: Ranked
           <button key={c} className="flex w-full items-center gap-3 border-b border-line px-4 py-3 text-left last:border-b-0 active:bg-fill" onClick={() => onOpen(item)}>
             <div className="min-w-0 flex-1">
               <div className="text-[12px] text-ink2">{SINGULAR[c]}</div>
+              {!h.solid && <p className="text-[15px] font-medium">{NONE[c]}</p>}
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                <span className="text-[17px] font-semibold">{item.title}</span>
+                <span className={h.solid ? 'text-[17px] font-semibold' : 'text-[15px]'}>{h.solid ? item.title : `Mais perto: ${item.title}`}</span>
                 {item.research && <OutlookTag value={item.research.outlook} />}
               </div>
               {item.research && <div className="truncate text-[13px] text-ink2">{item.research.name}</div>}
-              <p className="mt-1 text-[14px]">{h.headline}</p>
-              {h.risk && <p className="mt-1 text-[13px] text-ink2"><span className="font-medium">Ponto fraco:</span> {h.risk}</p>}
+              {h.solid ? <p className="mt-1 text-[14px]">{h.headline}</p> : <p className="mt-1 text-[13px] text-ink2"><span className="font-medium">O que falta:</span> {h.missing[0]}</p>}
+              {h.solid && h.risk && <p className="mt-1 text-[13px] text-ink2"><span className="font-medium">Ponto fraco:</span> {h.risk}</p>}
             </div>
             <ChevronRight size={18} className="shrink-0 text-ink3" aria-hidden />
           </button>
@@ -176,9 +181,10 @@ function Detail({ item, highlight, onOpen, onClose }: { item: Ranked; highlight:
           </div>
         )}
         {highlight && (
-          <Section title="Por que é o destaque">
+          <Section title={highlight.solid ? 'Por que é o destaque' : 'Por que chegou mais perto'}>
             <p className="border-b border-line px-4 py-3 text-[16px] font-medium">{highlight.headline}</p>
-            {highlight.risk && <p className="border-b border-line px-4 py-2.5 text-[14px]"><span className="font-medium text-neg">Ponto fraco:</span> {highlight.risk}</p>}
+            {!highlight.solid && highlight.missing.map((t) => <p key={t} className="border-b border-line px-4 py-2.5 text-[14px]"><span className="font-medium text-neg">Falta:</span> {t}</p>)}
+            {highlight.solid && highlight.risk && <p className="border-b border-line px-4 py-2.5 text-[14px]"><span className="font-medium text-neg">Ponto fraco:</span> {highlight.risk}</p>}
             <ul>{highlight.why.map((t) => <li key={t} className="border-b border-line px-4 py-2.5 text-[14px] last:border-b-0">{t}</li>)}</ul>
           </Section>
         )}
@@ -259,6 +265,7 @@ function Notes({ title, items }: { title: string; items: string[] }) {
 const HELP: { title: string; items: string[] }[] = [
   { title: 'Destaques', items: [
     'O app pesquisa as 10 ações e os 8 fundos com maior nota: balanço oficial na CVM, preço em 12 meses e comunicados.',
+    'Só vira destaque quem cumpre todos os critérios essenciais, sem sinal recente ruim, e ainda vale a pena com lucro ou renda menor. Se ninguém passa, o app diz isso e mostra quem chegou mais perto.',
     'O último trimestre é comparado com o anterior e com o mesmo trimestre do ano passado. Quem piorou perde pontos.',
     'Se o lucro de 12 meses está acima da média de 5 anos, a conta do valor usa a média, para não confiar em um pico.',
     'Fundos são avaliados pela carteira que informam à CVM: imóveis, papéis de crédito ou uma mistura.',
@@ -276,7 +283,8 @@ const HELP: { title: string; items: string[] }[] = [
     'Ficam de fora fundos que negociam menos de R$ 300 mil por dia.',
   ] },
   { title: 'Renda fixa', items: [
-    'Só Tesouro Direto: não há fonte pública gratuita com taxas de CDB, LCI e LCA.',
+    'A lista só tem Tesouro Direto: não há fonte pública gratuita com taxas de CDB, LCI e LCA. Para esses, digite a oferta e o app compara.',
+    'Na comparação, a oferta do banco precisa render 0,5 ponto a mais que o Tesouro, já sem imposto, para compensar o risco e o dinheiro preso.',
     'Retorno líquido contra a Selic (45%), ganho acima da inflação (30%) e estabilidade de preço (25%).',
     'O arquivo do Tesouro pode incluir títulos que só estão disponíveis para resgate. Confira no site do Tesouro Direto.',
   ] },

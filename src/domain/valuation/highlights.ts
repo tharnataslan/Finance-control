@@ -3,7 +3,7 @@
  * finalista, que pode tirar o primeiro colocado do topo. Tudo por regra fixa, com fonte e data.
  */
 import { headerKey, isoFromBR, parseNumberBR } from './parse.js';
-import { n, p } from './rules.js';
+import { ASSUMPTIONS, n, p } from './rules.js';
 import { change, type Portfolio, type Statements, type Trio } from './statements.js';
 import type { AssetClass, Fact, Highlight, Outlook, Ranked, Research } from './types.js';
 
@@ -117,7 +117,7 @@ function whyBehind(r: Ranked, winner: Ranked): string {
   if (r.unverified) return r.unverified;
   const bad = r.research?.facts.filter((f) => f.tone === 'bad') ?? [];
   if (bad.length) return bad.map((f) => f.text).join(' ');
-  const tie = finalScore(winner) - finalScore(r) < 2 ? 'Quase empatado com o destaque. ' : '';
+  const tie = Math.abs(finalScore(winner) - finalScore(r)) < 2 ? 'Quase empatado com o destaque. ' : '';
   const adj = (x: Ranked) => x.research?.adjustment ?? 0;
   const result = r.research?.facts[0];
   if (r.score >= winner.score && adj(r) < adj(winner) && result) return `${tie}A nota é igual ou maior, mas a situação recente melhorou menos. ${result.text}`;
@@ -136,26 +136,43 @@ function weakness(r: Ranked): string {
   return r.cautions[0] ? lower(r.cautions[0]) : 'nenhum critério falhou, mas o app não avalia gestão, contratos nem notícias.';
 }
 
+/** Cumpre todos os critérios essenciais e tem nota boa: merece ser pesquisado mesmo fora do topo. */
+export const passesEssentials = (r: Ranked) => !r.unverified && r.score >= ASSUMPTIONS.solidScore && r.checks.every((c) => c.ok || !c.core);
+
+/** O que impede um finalista de passar com folga: critério essencial, sinal recente ruim ou nota baixa. */
+export function blockers(r: Ranked): string[] {
+  const out = r.checks.filter((c) => c.core && !c.ok).map((c) => `Não cumpre “${lower(c.label)}”: ${c.actual} (o ideal é ${c.target}).`);
+  out.push(...(r.research?.facts.filter((f) => f.tone === 'bad').map((f) => f.text) ?? []));
+  if (r.research?.outlook === 'atencao' && !out.length) out.push('A situação recente pede atenção.');
+  if (r.score < ASSUMPTIONS.solidScore) out.push(`Nota ${r.score}, abaixo do mínimo de ${ASSUMPTIONS.solidScore}.`);
+  return out;
+}
+
 /** Destaque de ações ou FIIs entre os finalistas pesquisados. Sem pesquisa nenhuma, não há destaque. */
 export function pickHighlight(items: Ranked[]): Highlight | null {
   const finalists = items.filter((r) => r.research).sort((a, b) => finalScore(b) - finalScore(a) || a.id.localeCompare(b.id));
   const able = finalists.filter((r) => !r.unverified);
-  const winner = able.find((r) => r.research!.outlook !== 'atencao') ?? able[0];
+  const calm = able.filter((r) => r.research!.outlook !== 'atencao');
+  // Quem passa em tudo vence. Se ninguém passa, aparece o que chegou mais perto, dito com clareza.
+  const near = [...(calm.length ? calm : able)].sort((a, b) => blockers(a).length - blockers(b).length);
+  const winner = near[0];
   if (!winner) return null;
+  const missing = blockers(winner);
+  const solid = missing.length === 0;
   const { outlook } = winner.research!;
   const why: string[] = [];
   const first = items[0];
-  if (first.id !== winner.id) why.push(`${first.title} tem nota maior no ranking (${first.score} contra ${winner.score}), mas perdeu o topo na pesquisa recente. ${whyBehind(first, winner)}`);
+  if (first.id !== winner.id) why.push(`${first.title} tem nota maior no ranking (${first.score} contra ${winner.score}), mas ficou atrás na escolha. ${whyBehind(first, winner)}`);
   why.push(`Cumpre ${passed(winner)} de ${winner.checks.length} critérios de um bom investimento do tipo.`);
   why.push(...winner.reasons.slice(0, 3));
   why.push(...winner.research!.facts.filter((f) => f.tone === 'good').map((f) => f.text));
   const cheap = (winner.upside ?? 0) > 0;
-  const headline = {
+  const headline = !solid && outlook !== 'atencao' ? 'Chegou mais perto, mas não passou com folga. Vale esperar ou investir pouco.' : {
     promissor: cheap ? 'Barato para o que entrega, e o resultado recente melhorou.' : 'O resultado recente melhorou, mas o preço já está acima do valor estimado.',
     estavel: `Melhor combinação de preço, qualidade e resultado entre os finalistas${cheap ? '' : ', mas o preço já está acima do valor estimado'}.`,
     atencao: 'É o melhor dos finalistas, mas todos têm sinais recentes ruins. Vale esperar.',
   }[outlook];
-  return { id: winner.id, headline, risk: weakness(winner), why, others: finalists.filter((r) => r !== winner).slice(0, 4).map((r) => ({ id: r.id, title: r.title, text: whyBehind(r, winner) })) };
+  return { id: winner.id, solid, missing, headline, risk: weakness(winner), why, others: finalists.filter((r) => r !== winner).slice(0, 4).map((r) => ({ id: r.id, title: r.title, text: whyBehind(r, winner) })) };
 }
 
 /** Na renda fixa o melhor título depende do objetivo: o destaque traz também a melhor opção dos outros. */
@@ -171,6 +188,8 @@ export function pickBond(items: Ranked[]): Highlight | null {
   const others = ['selic', 'prefixado', 'ipca'].filter((k) => k !== kind(winner)).map((k) => items.find((r) => kind(r) === k)).filter((r): r is Ranked => !!r);
   return {
     id: winner.id,
+    solid: true,
+    missing: [],
     headline: goals[kind(winner)],
     risk: weakness(winner),
     why: [`Cumpre ${passed(winner)} de ${winner.checks.length} critérios de um bom título.`, ...winner.reasons],

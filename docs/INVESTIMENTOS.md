@@ -28,7 +28,7 @@ calculado. O servidor reaproveita um resultado completo por até 10 minutos.
 | Inflação esperada | Banco Central (Focus, 12 meses) | Oficial. Reserva: IPCA de 12 meses |
 | Títulos públicos | Tesouro Transparente | Oficial, atualizado em dias úteis |
 
-Não há fonte pública gratuita com taxas de CDB, LCI e LCA. Se o Fundamentus deixar de funcionar, a
+Não há fonte pública gratuita com taxas de CDB, LCI e LCA: a pessoa digita a oferta. Se o Fundamentus deixar de funcionar, a
 alternativa é uma API paga, como a brapi.dev: em dez/2026 o plano gratuito dela não traz indicadores.
 
 ## Regras
@@ -86,6 +86,27 @@ só vira destaque se todos os finalistas estiverem assim, e o texto avisa. Na re
 título de maior nota, com a melhor opção para os outros objetivos.
 
 Os comunicados da CVM (90 dias) aparecem com data e link, mas não mudam a nota: o app não interpreta o texto.
+
+### Passar com folga
+
+Só é destaque quem cumpre todos os critérios marcados `core` em `rules.ts`, tem nota 65 ou mais e nenhum sinal
+recente ruim. Nas ações, o essencial é ROE acima do custo, preço abaixo do valor, dívida, lucro normal e valer a
+pena com lucro 30% menor. Nos FIIs: renda, distribuição, P/VP, ocupação e valer a pena sem um imóvel médio (papéis:
+10% menos renda). Se ninguém passa, a tela diz isso e mostra quem tem menos pendências. Até 4 ativos fora do
+topo que cumprem o essencial também são pesquisados.
+
+## Para o seu bolso
+
+`personal.ts` só lê os lançamentos, no aparelho: média de sobra de até 3 meses fechados, menor saldo previsto
+entre hoje e os dois próximos meses (livre para investir), total investido e reserva de 6 meses de despesas. Metas
+com data recebem um título: até 2 anos, Selic; depois, o IPCA+ que vence antes da data. Nada é enviado ao servidor.
+
+## Comparar CDB, LCI e LCA
+
+`offer.ts` compara a taxa digitada com o Tesouro Selic e, em taxa fixa ou IPCA+, com o título do mesmo tipo que
+vença a até 1 ano do prazo. CDI = Selic − 0,10. A oferta precisa render 0,5 ponto líquido a mais. CDB segue a tabela
+regressiva. LCI e LCA pagas até 31/12/2026 são isentas; a partir de 01/01/2027 pagam 5% (Lei 15.588/2026). O app usa
+a data de hoje como data da compra. O que é digitado não é guardado.
 
 ## Limites do modelo
 

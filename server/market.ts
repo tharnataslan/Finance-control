@@ -119,7 +119,7 @@ export async function scan(f: Fetch = fetch, now = new Date()): Promise<Investme
     longRateSource: long ? 'tesouro' : 'selic',
   };
 
-  const result: InvestmentScan = { version: 3, generatedAt, macro, rankings: {}, warnings };
+  const result: InvestmentScan = { version: 4, generatedAt, macro, rankings: {}, warnings };
   const official = await officialData(f, stocks.status === 'fulfilled' ? stocks.value.map((q) => q.ticker) : [], fiis.status === 'fulfilled' ? fiis.value.map((q) => q.ticker) : [], now, warnings);
   const base = { fetchedAt: generatedAt, referenceDate: null, highlight: null };
   if (stocks.status === 'fulfilled') {

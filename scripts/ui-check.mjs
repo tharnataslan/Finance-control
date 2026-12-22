@@ -208,7 +208,8 @@ try {
   await shot(A, '23-investimentos-acoes');
   ok('Investimentos: topo mostra o melhor de cada tipo', (await A.locator('section:has(h2:has-text("Melhores opções agora")) button').count()) === 3);
   await A.locator('section:has(h2:has-text("Melhores opções agora")) button').first().click();
-  ok('Investimentos: destaque explica o porquê, os critérios, a situação recente e os outros', (await Promise.all(['Por que é o destaque', 'Critérios de um bom investimento', 'Situação recente', 'Por que não os outros finalistas'].map((t) => A.locator(`${dlg} h2:has-text("${t}")`).count()))).every((c) => c === 1));
+  ok('Investimentos: destaque explica o porquê, os critérios, a situação recente e os outros', (await Promise.all([/Por que (é o destaque|chegou mais perto)/, 'Critérios de um bom investimento', 'Situação recente', 'Por que não os outros finalistas'].map((t) => A.locator(`${dlg} h2`).filter({ hasText: t }).count()))).every((c) => c === 1));
+  ok('Investimentos: mostra a situação da pessoa para investir', (await Promise.all(['Sobra por mês', 'Livre para investir hoje', 'Já investido'].map((t) => A.locator(`section:has(h2:has-text("Para o seu bolso")) >> text=${t}`).count()))).every((c) => c === 1));
   const viewport = A.viewportSize();
   await A.setViewportSize({ width: viewport.width, height: 2600 });
   await A.waitForTimeout(400);
@@ -227,6 +228,13 @@ try {
     investFit = (await noHScroll(A)) && investFit;
     await shot(A, name);
   }
+  const offer = A.locator('section:has(h2:has-text("Comparar CDB, LCI ou LCA"))');
+  await offer.locator('input[inputmode="decimal"]').fill('115');
+  ok('Investimentos: compara a oferta do banco com o Tesouro', await offer.locator('text=/Vale a pena/').isVisible());
+  await offer.locator('input[inputmode="decimal"]').fill('80');
+  ok('Investimentos: oferta fraca mostra a taxa que valeria a pena', await offer.locator('text=Para valer a pena').isVisible());
+  investFit = (await noHScroll(A)) && investFit;
+  await shot(A, '27-investimentos-oferta');
   ok('Investimentos: sem rolagem horizontal nas 3 listas', investFit);
   await A.evaluate(() => { window.__marketDown = true; });
   await A.click('button:has-text("Atualizar")');

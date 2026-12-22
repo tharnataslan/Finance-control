@@ -9,7 +9,7 @@ export async function loadScan(userId: string): Promise<InvestmentScan | null> {
   const db = await openLocalDB(userId);
   try {
     const s = await getMeta<InvestmentScan>(db, KEY);
-    return s?.version === 3 ? s : null;
+    return s?.version === 4 ? s : null;
   } finally {
     db.close();
   }
@@ -39,7 +39,7 @@ export async function refreshScan(userId: string, previous: InvestmentScan | nul
     throw new Error(navigator.onLine ? 'A busca demorou demais. Tente de novo.' : 'Sem internet. Mostrando a última atualização.');
   }
   const body = (await res.json().catch(() => null)) as (InvestmentScan & { error?: string }) | null;
-  if (!res.ok || body?.version !== 3) throw new Error(body?.error ?? 'Não foi possível buscar os dados agora.');
+  if (!res.ok || body?.version !== 4) throw new Error(body?.error ?? 'Não foi possível buscar os dados agora.');
   const merged = mergeScan(previous, body);
   await saveScan(userId, merged);
   return merged;

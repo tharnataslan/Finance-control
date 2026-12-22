@@ -88,6 +88,8 @@ export interface Check {
   actual: string;
   target: string;
   ok: boolean;
+  /** Essencial: sem ele o ativo não passa com folga. */
+  core?: boolean;
 }
 
 export interface Fact {
@@ -114,6 +116,10 @@ export interface Research {
 
 export interface Highlight {
   id: string;
+  /** Passou com folga em tudo que é essencial. Se não, é só o que chegou mais perto. */
+  solid: boolean;
+  /** O que faltou para passar com folga. */
+  missing: string[];
   /** Frase curta com a conclusão. */
   headline: string;
   /** Principal ponto fraco, ou null. */
@@ -141,6 +147,8 @@ export interface Ranked {
   fairValue: number | null;
   /** Diferença do valor estimado para o preço, em %. */
   upside: number | null;
+  /** Dados do título, na renda fixa. */
+  bond?: Pick<BondQuote, 'kind' | 'rate' | 'maturity' | 'coupons'>;
 }
 
 export interface Ranking {
@@ -156,7 +164,7 @@ export interface Ranking {
 }
 
 export interface InvestmentScan {
-  version: 3;
+  version: 4;
   generatedAt: string;
   macro: Macro;
   rankings: Partial<Record<AssetClass, Ranking>>;

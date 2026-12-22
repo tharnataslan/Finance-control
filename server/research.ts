@@ -1,5 +1,5 @@
 /** Pesquisa atual dos finalistas: página de detalhe de cada papel e comunicados oficiais na CVM. */
-import { FINALISTS, pickHighlight, readResearch } from '../src/domain/valuation/highlights.js';
+import { FINALISTS, passesEssentials, pickHighlight, readResearch } from '../src/domain/valuation/highlights.js';
 import { cvmRows, parseDetail } from '../src/domain/valuation/parse.js';
 import type { Fact, InvestmentScan, Ranked } from '../src/domain/valuation/types.js';
 import { html, type Fetch } from './http.js';
@@ -47,10 +47,16 @@ async function pool<T>(items: T[], size: number, task: (item: T) => Promise<void
   }));
 }
 
+/** Os de maior nota e até 4 que cumprem todos os critérios essenciais fora do topo. */
+const finalist = (top: number) => {
+  let extra = 4;
+  return (r: Ranked, i: number) => i < top || (passesEssentials(r) && extra-- > 0);
+};
+
 /** Pesquisa os finalistas e define os destaques de ações e FIIs. Falhas viram aviso, nunca palpite. */
 export async function research(f: Fetch, scan: InvestmentScan, official: Official, now: Date): Promise<void> {
   const today = now.toISOString().slice(0, 10);
-  const jobs = (['acoes', 'fiis'] as const).flatMap((kind) => (scan.rankings[kind]?.items ?? []).slice(0, FINALISTS[kind]).map((item) => ({ kind, item })));
+  const jobs = (['acoes', 'fiis'] as const).flatMap((kind) => (scan.rankings[kind]?.items ?? []).filter(finalist(FINALISTS[kind])).map((item) => ({ kind, item })));
   const stocks = jobs.filter((j) => j.kind === 'acoes').map((j) => j.item.id);
   const letters = stocks.length && official.cnpj ? filings(f, stocks, official.cnpj, now).catch((e: unknown) => {
     console.error('[investimentos] CVM:', e instanceof Error ? e.message : e);
