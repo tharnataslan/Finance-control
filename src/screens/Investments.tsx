@@ -195,7 +195,7 @@ function Detail({ item, highlight, onOpen, onClose }: { item: Ranked; highlight:
               </span>
               <div className="min-w-0 text-[14px]">
                 <div className="font-medium">{c.label}</div>
-                <div className="num whitespace-normal">{c.actual} <span className="text-ink2">(ideal: {c.target})</span></div>
+                <div className="tabular-nums">{c.actual} <span className="text-ink2">(ideal: {c.target})</span></div>
                 <div className="mt-0.5 text-[13px] text-ink2">{c.why}</div>
               </div>
             </div>
