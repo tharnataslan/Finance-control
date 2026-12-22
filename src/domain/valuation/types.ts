@@ -110,6 +110,8 @@ export interface Highlight {
   id: string;
   /** Frase curta com a conclusão. */
   headline: string;
+  /** Principal ponto fraco, ou null. */
+  risk: string | null;
   why: string[];
   /** Os outros finalistas e o motivo de terem ficado atrás, ou para que objetivo servem. */
   others: { id: string; title: string; text: string }[];

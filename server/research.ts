@@ -42,7 +42,7 @@ export async function filings(f: Fetch, tickers: string[], now: Date): Promise<M
       const date = r.date.slice(0, 10);
       if (!ticker || date < since || !FILING_TYPES.test(r.category) || !/^https?:\/\/[^/]*\.gov\.br\//i.test(r.url)) continue;
       const list = out.get(ticker) ?? [];
-      list.push({ text: `${r.category}: ${r.subject || 'sem assunto informado'}`, tone: 'neutral', source: 'CVM', date, url: r.url.replace(/^http:/i, 'https:') });
+      list.push({ text: r.subject ? `${r.category}: ${r.subject}` : r.category, tone: 'neutral', source: 'CVM', date, url: r.url.replace(/^http:/i, 'https:') });
       out.set(ticker, list);
     }
   }

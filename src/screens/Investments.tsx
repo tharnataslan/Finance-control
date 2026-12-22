@@ -123,6 +123,7 @@ function Highlights({ scan, onOpen }: { scan: InvestmentScan; onOpen: (r: Ranked
               </div>
               {item.research && <div className="truncate text-[13px] text-ink2">{item.research.name}</div>}
               <p className="mt-1 text-[14px]">{h.headline}</p>
+              {h.risk && <p className="mt-1 text-[13px] text-ink2"><span className="font-medium">Ponto fraco:</span> {h.risk}</p>}
             </div>
             <ChevronRight size={18} className="shrink-0 text-ink3" aria-hidden />
           </button>
@@ -177,6 +178,7 @@ function Detail({ item, highlight, onOpen, onClose }: { item: Ranked; highlight:
         {highlight && (
           <Section title="Por que é o destaque">
             <p className="border-b border-line px-4 py-3 text-[16px] font-medium">{highlight.headline}</p>
+            {highlight.risk && <p className="border-b border-line px-4 py-2.5 text-[14px]"><span className="font-medium text-neg">Ponto fraco:</span> {highlight.risk}</p>}
             <ul>{highlight.why.map((t) => <li key={t} className="border-b border-line px-4 py-2.5 text-[14px] last:border-b-0">{t}</li>)}</ul>
           </Section>
         )}

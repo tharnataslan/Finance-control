@@ -31,7 +31,7 @@ export function readResearch(kind: 'acoes' | 'fiis', ticker: string, detail: Map
     if (change === null || quarter === null || !balance) return;
     const tone = change >= 5 ? 'good' : change <= -15 ? 'bad' : 'neutral';
     const verb = change >= 5 ? `ritmo ${p(change, 0)} acima` : change <= -5 ? `ritmo ${p(-change, 0)} abaixo` : 'em linha com';
-    facts.push({ text: `${name} de ${bi(quarter)} no último trimestre, ${verb} ${change >= 5 || change <= -5 ? 'da média' : 'a média'} de 12 meses.`, tone, source: SOURCE, date: balance, url });
+    facts.push({ text: `${name} de ${bi(quarter)} no último trimestre, ${verb} ${change >= 5 || change <= -5 ? 'da média' : 'a média'} de 12 meses.${change >= 40 ? ' Alta tão forte pode incluir ganho que não se repete.' : ''}`, tone, source: SOURCE, date: balance, url });
     points += Math.max(-1, Math.min(0.5, change / 40)) * weight;
     if (change <= -40) red = true;
   };
@@ -47,7 +47,7 @@ export function readResearch(kind: 'acoes' | 'fiis', ticker: string, detail: Map
   if (year !== null) {
     const fell = year <= -30;
     facts.push({
-      text: year >= 0 ? `Preço subiu ${p(year, 0)} em 12 meses.` : `Preço caiu ${p(-year, 0)} em 12 meses${fell ? ': o mercado vê um problema que o balanço pode ainda não mostrar' : ''}.`,
+      text: Math.abs(year) < 0.5 ? 'Preço estável em 12 meses.' : year >= 0 ? `Preço subiu ${p(year, 0)} em 12 meses.` : `Preço caiu ${p(-year, 0)} em 12 meses${fell ? ': o mercado vê um problema que o balanço pode ainda não mostrar' : ''}.`,
       tone: fell ? 'bad' : year >= 10 ? 'good' : 'neutral', source: SOURCE, date: quoted, url,
     });
     points += year <= -30 ? -10 : year <= -15 ? -4 : year >= 10 ? 3 : 0;
@@ -75,10 +75,21 @@ const lower = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 function whyBehind(r: Ranked, winner: Ranked): string {
   const bad = r.research?.facts.filter((f) => f.tone === 'bad') ?? [];
   if (bad.length) return bad.map((f) => f.text).join(' ');
+  const tie = finalScore(winner) - finalScore(r) < 2 ? 'Quase empatado com o destaque. ' : '';
+  const adj = (x: Ranked) => x.research?.adjustment ?? 0;
+  const result = r.research?.facts[0];
+  if (r.score >= winner.score && adj(r) < adj(winner) && result) return `${tie}A nota é igual ou maior, mas a situação recente melhorou menos. ${result.text}`;
   const failed = r.checks.find((c) => !c.ok && winner.checks.find((w) => w.label === c.label)?.ok);
-  if (failed) return `Não cumpre “${lower(failed.label)}”: ${failed.actual} (o ideal é ${failed.target}).`;
+  if (failed) return `${tie}Não cumpre “${lower(failed.label)}”: ${failed.actual} (o ideal é ${failed.target}).`;
   const gap = r.parts.map((x) => ({ x, d: (winner.parts.find((w) => w.label === x.label)?.score ?? 0) - x.score })).sort((a, b) => b.d - a.d)[0];
-  return gap && gap.d > 0 ? `Fica atrás em “${lower(gap.x.label)}”: ${gap.x.score} contra ${gap.x.score + gap.d}.` : 'Praticamente empatado com o destaque.';
+  return gap && gap.d > 0 ? `${tie}Fica atrás em “${lower(gap.x.label)}”: ${gap.x.score} contra ${gap.x.score + gap.d}.` : 'Praticamente empatado com o destaque.';
+}
+
+/** O principal ponto fraco do próprio destaque, para a conclusão não parecer melhor do que é. */
+function weakness(r: Ranked): string | null {
+  const failed = r.checks.filter((c) => !c.ok).map((c) => `não cumpre “${lower(c.label)}” (${c.actual})`);
+  if (failed.length) return `${failed.join(' e ')}.`;
+  return r.cautions[0] ? lower(r.cautions[0]) : null;
 }
 
 /** Destaque de ações ou FIIs entre os finalistas pesquisados. Sem pesquisa nenhuma, não há destaque. */
@@ -98,7 +109,7 @@ export function pickHighlight(items: Ranked[]): Highlight | null {
     estavel: 'Melhor combinação de preço, qualidade e resultados recentes entre os finalistas.',
     atencao: 'É o melhor dos finalistas, mas todos têm sinais recentes ruins. Vale esperar.',
   }[outlook];
-  return { id: winner.id, headline, why, others: finalists.filter((r) => r !== winner).slice(0, 4).map((r) => ({ id: r.id, title: r.title, text: whyBehind(r, winner) })) };
+  return { id: winner.id, headline, risk: weakness(winner), why, others: finalists.filter((r) => r !== winner).slice(0, 4).map((r) => ({ id: r.id, title: r.title, text: whyBehind(r, winner) })) };
 }
 
 /** Na renda fixa o melhor título depende do objetivo: o destaque traz também a melhor opção dos outros. */
@@ -115,6 +126,7 @@ export function pickBond(items: Ranked[]): Highlight | null {
   return {
     id: winner.id,
     headline: goals[kind(winner)],
+    risk: weakness(winner),
     why: [`Cumpre ${passed(winner)} de ${winner.checks.length} critérios de um bom título.`, ...winner.reasons],
     others: others.map((r) => ({ id: r.id, title: r.title, text: goals[kind(r)] })),
   };

@@ -185,6 +185,15 @@ describe('pesquisa recente e destaques', () => {
     const winner = items.find((r) => r.id === highlight!.id)!;
     expect(finalists.filter((r) => r.research!.outlook !== 'atencao').every((r) => finalScore(r) <= finalScore(winner))).toBe(true);
   });
+  it('destaque mostra o próprio ponto fraco e explica quem tem nota maior', () => {
+    const [a] = rankStocks([stock()], macro);
+    const fail = { label: 'Dívida sob controle', why: '', actual: '3 vezes', target: 'até 1 vez', ok: false };
+    const win = { ...a, id: 'WIN3', title: 'WIN3', score: 80, checks: [fail, ...a.checks.map((c) => ({ ...c, ok: true }))], research: read() };
+    const rival = { ...a, id: 'RIV3', title: 'RIV3', score: 81, checks: win.checks, research: read({ lucro: '25.000.000' }) };
+    const h = pickHighlight([rival, win])!;
+    expect(h).toMatchObject({ id: 'WIN3', risk: 'não cumpre “dívida sob controle” (3 vezes).' });
+    expect(h.others[0].text).toMatch(/situação recente melhorou menos/);
+  });
   it('sem pesquisa não há destaque; sem CVM o destaque continua, com aviso', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const a = await scan(fakeMarket(['detail']), NOW);
