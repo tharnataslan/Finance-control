@@ -13,3 +13,15 @@ export async function get(f: Fetch, url: string, timeoutMs: number): Promise<Res
 export async function html(f: Fetch, url: string, timeoutMs = 20_000) {
   return new TextDecoder('latin1').decode(await (await get(f, url, timeoutMs)).arrayBuffer());
 }
+
+/** Tenta de novo em falha passageira. O Banco Central devolve 503 com frequência e volta em segundos. */
+export async function retry<T>(task: () => Promise<T>, waits = [700, 2000]): Promise<T> {
+  for (const ms of waits) {
+    try {
+      return await task();
+    } catch {
+      await new Promise((r) => setTimeout(r, ms));
+    }
+  }
+  return task();
+}

@@ -5,7 +5,7 @@
 import { parseFiis, parseStocks, treasuryReader } from '../src/domain/valuation/parse.js';
 import { longRates, rankBonds, rankFiis, rankStocks } from '../src/domain/valuation/rules.js';
 import { pickBond } from '../src/domain/valuation/highlights.js';
-import { get, html, type Fetch } from './http.js';
+import { get, html, retry, type Fetch } from './http.js';
 import { research } from './research.js';
 import type { BondQuote, InvestmentScan, Macro } from '../src/domain/valuation/types.js';
 
@@ -57,9 +57,9 @@ const reason = (r: PromiseRejectedResult) => (r.reason instanceof Error ? r.reas
 
 export async function scan(f: Fetch = fetch, now = new Date()): Promise<InvestmentScan> {
   const [selic, ipca, focus, bonds, stocks, fiis] = await Promise.allSettled([
-    bcbSeries(f, SOURCES.selic),
-    bcbSeries(f, SOURCES.ipca12m),
-    focusInflation(f),
+    retry(() => bcbSeries(f, SOURCES.selic)),
+    retry(() => bcbSeries(f, SOURCES.ipca12m)),
+    retry(() => focusInflation(f)),
     treasury(f),
     html(f, SOURCES.stocks).then((t) => atLeast(parseStocks(t), 100)),
     html(f, SOURCES.fiis).then((t) => atLeast(parseFiis(t), 50)),

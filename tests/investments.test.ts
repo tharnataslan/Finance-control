@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { scan } from '../server/market';
 import { unzip } from '../server/zip';
+import { retry } from '../server/http';
 import { mergeScan } from '../src/app/investments';
 import { finalScore, pace, pickHighlight, readResearch } from '../src/domain/valuation/highlights';
 import { parseDetail, parseFiis, parseNumberBR, parseStocks, treasuryReader } from '../src/domain/valuation/parse';
@@ -160,6 +161,11 @@ describe('pesquisa recente e destaques', () => {
     expect(read({ ano: '-69,01%' }).outlook).toBe('atencao');
     expect(read({ balanco: '30/09/2025' }).outlook).toBe('atencao');
     for (const f of read().facts) expect(f).toMatchObject({ source: 'Fundamentus', date: expect.stringMatching(/^\d{4}-\d\d-\d\d$/) });
+  });
+  it('falha passageira da fonte é tentada de novo, até o limite', async () => {
+    let calls = 0;
+    expect(await retry(async () => { if (++calls < 3) throw new Error('503'); return 'ok'; }, [0, 0])).toBe('ok');
+    await expect(retry(async () => { throw new Error('503'); }, [0, 0])).rejects.toThrow('503');
   });
   it('página em outro formato é recusada', () => expect(() => parseDetail('<html>bloqueado</html>')).toThrow());
   it('lê o ZIP da CVM e recusa arquivo inválido', () => {
