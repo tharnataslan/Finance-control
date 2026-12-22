@@ -103,6 +103,10 @@ describe('fundos imobiliários', () => {
     expect(r.upside).toBeCloseTo(0, 10);
     expect(r.cautions.join()).toMatch(/Distribuiu mais/);
   });
+  it('pagar um pouco mais do que gera já reprova o critério', () => {
+    const ok = (dy: number) => rankFiis([fii({ dy, ffoYield: 10 })], macro)[0].checks.find((c) => c.label === 'Distribui só o que gera')!.ok;
+    expect([ok(10.4), ok(11)]).toEqual([true, false]);
+  });
   it('rendimento de armadilha não vai para o topo; vacância acima de 100% não quebra', () => {
     const r = rankFiis([fii(), fii({ ticker: 'ARMA11', dy: 27, ffoYield: 30, pvp: 0.14, vacancy: 100.03 })], macro);
     expect(r[0].id).toBe('AAAA11');
@@ -134,7 +138,13 @@ describe('busca completa', () => {
     expect(s.rankings.fiis!.items.length).toBeGreaterThan(0);
     expect(s.macro.longRateSource).toBe('selic');
     expect(s.warnings).toHaveLength(3);
+  });
+  it('sem Selic nenhuma não há conta', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
     await expect(scan(fakeMarket(['selic', 'copom']), NOW)).rejects.toThrow(/Selic/);
+  });
+  it('Selic: o histórico do Copom cobre a queda da série', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
     // A série cai com frequência: o histórico do Copom, também do Banco Central, cobre a falta.
     expect((await scan(fakeMarket(['selic', 'ipca12m']), NOW)).macro.selic).toBe(14);
   });

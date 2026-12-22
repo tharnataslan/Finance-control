@@ -242,7 +242,7 @@ export function rankFiis(quotes: FiiQuote[], macro: Macro): Ranked[] {
       const upside = (income / required - 1) * 100;
       const vacancy = clamp(q.vacancy, 0, 100);
       const trap = q.dy > 18 || q.pvp < 0.5;
-      const ffoGap = q.ffoYield > 0 && q.dy > q.ffoYield * 1.15;
+      const ffoGap = q.ffoYield > 0 && q.dy > q.ffoYield * 1.05;
 
       let incomeScore = scale(upside, -40, 30);
       let assetScore = scale(q.pvp, 1.15, 0.75);
