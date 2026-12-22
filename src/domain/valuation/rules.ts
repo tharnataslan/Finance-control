@@ -158,6 +158,7 @@ export function rankStocks(quotes: StockQuote[], macro: Macro): Ranked[] {
       else cautions.push(`ROE de ${p(roe)}, abaixo do custo de capital de ${p(iv.ke)}.`);
       if (q.dy >= 6) reasons.push(`Pagou ${p(q.dy)} do preço em dividendos nos últimos 12 meses.`);
       if (oddEarnings) cautions.push('O lucro parece fora do normal (ganho pontual ou setor cíclico), por isso a nota de preço foi limitada.');
+      else if (q.pl < 5) cautions.push(`P/L de ${n(q.pl)} é muito baixo: o lucro pode estar no pico do ciclo e cair. Veja o histórico antes de confiar no valor estimado.`);
       if (q.dy > 12) cautions.push('Dividendo muito alto costuma ter parte extraordinária, que não se repete.');
       if (!fin && q.debtToEquity > 1.5) cautions.push(`Dívida de ${n(q.debtToEquity)} vez(es) o patrimônio.`);
       if (q.revenueGrowth5y < 0) cautions.push(`Receita encolheu ${p(-q.revenueGrowth5y)} ao ano em 5 anos.`);

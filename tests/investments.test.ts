@@ -82,6 +82,7 @@ describe('ações', () => {
     const r = rankStocks([stock({ pl: 1.5 }), stock({ ticker: 'BBBB3' }), stock({ ticker: 'CCCC3', pl: 14 })], macro).find((x) => x.id === 'AAAA3')!;
     expect(r.parts[0].score).toBeLessThanOrEqual(40);
     expect(r.cautions.join()).toMatch(/fora do normal/);
+    expect(rankStocks([stock({ pl: 3.8 }), stock({ ticker: 'BBBB3' })], macro).find((x) => x.id === 'AAAA3')!.cautions.join()).toMatch(/pico do ciclo/);
   });
 });
 

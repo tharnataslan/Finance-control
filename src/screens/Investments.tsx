@@ -173,6 +173,7 @@ const HELP: { title: string; items: string[] }[] = [
   { title: 'Renda fixa', items: [
     'Só Tesouro Direto: não há fonte pública gratuita com taxas de CDB, LCI e LCA.',
     'Retorno líquido contra a Selic (45%), ganho acima da inflação (30%) e estabilidade de preço (25%).',
+    'O arquivo do Tesouro pode incluir títulos que só estão disponíveis para resgate. Confira no site do Tesouro Direto.',
   ] },
   { title: 'Limites', items: [
     'O modelo usa o lucro dos últimos 12 meses e as mesmas premissas para todas as empresas. Ele não conhece notícias, governança nem mudanças no setor.',
