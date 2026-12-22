@@ -160,6 +160,7 @@ export function fakeMarket(down: (keyof typeof SOURCES | 'detail' | 'cvm')[] = [
       case 'stocks': return latin1(stocksHtml());
       case 'fiis': return latin1(fiisHtml());
       case 'selic': return Response.json([{ data: '21/12/2026', valor: '14.00' }]);
+      case 'copom': return Response.json({ conteudo: [{ DataInicioVigencia: '2026-11-05T03:00:00Z', MetaSelic: 13 }, { DataInicioVigencia: '2026-12-10T03:00:00Z', MetaSelic: 14 }, { DataInicioVigencia: '2027-01-28T03:00:00Z', MetaSelic: 12 }] });
       case 'ipca12m': return Response.json([{ data: '01/11/2026', valor: '4.40' }]);
       case 'focus': return Response.json({ value: [{ Data: '2026-12-18', Mediana: 4.1 }] });
       case 'treasury': return latin1(treasuryCsv());

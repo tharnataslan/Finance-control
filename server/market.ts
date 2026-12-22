@@ -14,6 +14,7 @@ export const SOURCES = {
   stocks: 'https://www.fundamentus.com.br/resultado.php',
   fiis: 'https://www.fundamentus.com.br/fii_resultado.php',
   selic: 'https://api.bcb.gov.br/dados/serie/bcdata.sgs.432/dados/ultimos/1?formato=json',
+  copom: 'https://www.bcb.gov.br/api/servico/sitebcb/historicotaxasjuros',
   ipca12m: 'https://api.bcb.gov.br/dados/serie/bcdata.sgs.13522/dados/ultimos/1?formato=json',
   focus: "https://olinda.bcb.gov.br/olinda/servico/Expectativas/versao/v1/odata/ExpectativasMercadoInflacao12Meses?$top=1&$filter=Indicador%20eq%20'IPCA'%20and%20Suavizada%20eq%20'S'%20and%20baseCalculo%20eq%200&$orderby=Data%20desc&$format=json&$select=Data,Mediana",
   treasury: 'https://www.tesourotransparente.gov.br/ckan/dataset/df56aa42-484a-4a59-8184-7676580c81e3/resource/796d2059-14e9-44e3-80c9-2d9e30b405c1/download/precotaxatesourodireto.csv',
@@ -24,6 +25,16 @@ async function bcbSeries(f: Fetch, url: string): Promise<number> {
   const v = Number(rows?.[0]?.valor);
   if (!rows?.[0]?.valor || !Number.isFinite(v)) throw new Error('Banco Central respondeu sem valor');
   return v;
+}
+
+/** Reserva oficial da Selic: histórico das reuniões do Copom, da mais recente para a mais antiga. */
+async function copomSelic(f: Fetch, today: string): Promise<number> {
+  const body = (await (await get(f, SOURCES.copom, 12_000)).json()) as { conteudo?: unknown } | unknown[];
+  const rows = (Array.isArray(body) ? body : body.conteudo) as { DataInicioVigencia?: string | null; MetaSelic?: number | null }[] | undefined;
+  const valid = (Array.isArray(rows) ? rows : []).filter((r) => typeof r.MetaSelic === 'number' && r.DataInicioVigencia && r.DataInicioVigencia.slice(0, 10) <= today);
+  const last = valid.sort((a, b) => b.DataInicioVigencia!.localeCompare(a.DataInicioVigencia!))[0];
+  if (!last) throw new Error('Copom respondeu sem a Selic');
+  return last.MetaSelic!;
 }
 
 async function focusInflation(f: Fetch): Promise<number> {
@@ -77,7 +88,7 @@ async function officialData(f: Fetch, stocks: string[], fiis: string[], now: Dat
 
 export async function scan(f: Fetch = fetch, now = new Date()): Promise<InvestmentScan> {
   const [selic, ipca, focus, bonds, stocks, fiis] = await Promise.allSettled([
-    retry(() => bcbSeries(f, SOURCES.selic)),
+    retry(() => bcbSeries(f, SOURCES.selic).catch(() => copomSelic(f, now.toISOString().slice(0, 10)))),
     retry(() => bcbSeries(f, SOURCES.ipca12m)),
     retry(() => focusInflation(f)),
     treasury(f),

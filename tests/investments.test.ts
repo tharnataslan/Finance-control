@@ -134,7 +134,9 @@ describe('busca completa', () => {
     expect(s.rankings.fiis!.items.length).toBeGreaterThan(0);
     expect(s.macro.longRateSource).toBe('selic');
     expect(s.warnings).toHaveLength(3);
-    await expect(scan(fakeMarket(['selic']), NOW)).rejects.toThrow(/Selic/);
+    await expect(scan(fakeMarket(['selic', 'copom']), NOW)).rejects.toThrow(/Selic/);
+    // A série cai com frequência: o histórico do Copom, também do Banco Central, cobre a falta.
+    expect((await scan(fakeMarket(['selic', 'ipca12m']), NOW)).macro.selic).toBe(14);
   });
   it('no aparelho, a lista que falhou mantém a versão anterior e a data dela', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});

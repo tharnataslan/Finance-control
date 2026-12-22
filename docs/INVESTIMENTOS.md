@@ -24,7 +24,7 @@ calculado. O servidor reaproveita um resultado completo por até 10 minutos.
 | Balanços das empresas | CVM, dados abertos (ITR e DFP) | Oficial. Trimestre, ano e lucro normal de 5 anos |
 | Carteira e vacância dos FIIs | CVM, informes mensal e trimestral | Oficial, mas preenchido pelo próprio fundo |
 | Comunicados das empresas | CVM, dados abertos (FCA e IPE) | Oficial, atualizado semanalmente. Só ações |
-| Selic e IPCA | Banco Central (SGS 432 e 13522) | Oficial |
+| Selic e IPCA | Banco Central (SGS 432 e 13522) | Oficial. Reserva da Selic: histórico do Copom |
 | Inflação esperada | Banco Central (Focus, 12 meses) | Oficial. Reserva: IPCA de 12 meses |
 | Títulos públicos | Tesouro Transparente | Oficial, atualizado em dias úteis |
 
