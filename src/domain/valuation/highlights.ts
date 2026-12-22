@@ -35,7 +35,8 @@ export function readResearch(kind: 'acoes' | 'fiis', ticker: string, detail: Map
     const tone = change >= 5 ? 'good' : change <= -15 ? 'bad' : 'neutral';
     const verb = change >= 5 ? `ritmo ${p(change, 0)} acima` : change <= -5 ? `ritmo ${p(-change, 0)} abaixo` : 'em linha com';
     facts.push({ text: `${name} de ${bi(quarter)} no último trimestre, ${verb} ${change >= 5 || change <= -5 ? 'da média' : 'a média'} de 12 meses.${change >= 40 ? ' Alta tão forte pode incluir ganho que não se repete.' : ''}`, tone, source: SOURCE, date: balance, url });
-    points += Math.max(-1, Math.min(0.5, change / 40)) * weight;
+    // Alta que pode ser ganho único aparece, mas não dá vantagem.
+    points += (change >= 40 ? 0 : Math.max(-1, Math.min(0.5, change / 40))) * weight;
     if (change <= -40) red = true;
   };
   const compareQuarter = (t: Trio, name: string, weight: number, s: Statements) => {
@@ -77,7 +78,10 @@ export function readResearch(kind: 'acoes' | 'fiis', ticker: string, detail: Map
       tone: now.value > 15 || jump ? 'bad' : 'neutral', source: 'CVM', date: now.date, url: 'https://dados.cvm.gov.br/dataset/fii-doc-inf_trimestral',
     });
     if (now.value > 15) points -= 4;
-    if (jump) slipping = true;
+    if (jump) {
+      points -= 3;
+      slipping = true;
+    }
   }
 
   const year = num('12 meses');

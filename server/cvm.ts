@@ -75,6 +75,9 @@ export async function statements(f: Fetch, wanted: Set<string>, now: Date): Prom
   return out;
 }
 
+/** Fundos que trocaram de código e mantiveram o ISIN antigo. */
+const OLD_LETTERS: Record<string, string> = { BBPO: 'TVRI' };
+
 /** Carteira dos fundos por código de negociação. A ligação é pelo ISIN, que contém as quatro letras do código. */
 export async function portfolios(f: Fetch, wanted: string[], now: Date): Promise<Map<string, Portfolio>> {
   const y = now.getUTCFullYear();
@@ -85,7 +88,7 @@ export async function portfolios(f: Fetch, wanted: string[], now: Date): Promise
   const letters = new Set(wanted.map((t) => t.slice(0, 4)));
   for (const read of monthly) {
     for (const r of cvmRows(read('_geral'), { cnpj: CNPJ, isin: ['codigoisin'], listed: ['mercadonegociacaobolsa'] })) {
-      const root = r.isin.slice(2, 6);
+      const root = OLD_LETTERS[r.isin.slice(2, 6)] ?? r.isin.slice(2, 6);
       if (r.listed === 'S' && letters.has(root)) roots.set(root, (roots.get(root) ?? new Set()).add(r.cnpj));
     }
   }

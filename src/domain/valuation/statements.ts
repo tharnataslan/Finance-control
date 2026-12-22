@@ -7,7 +7,7 @@ export interface Statements {
   end: string;
   profit: Trio | null;
   revenue: Trio | null;
-  /** Margem média de 4 a 5 anos ÷ margem dos últimos 12 meses. Abaixo de 1 = lucro acima do normal. */
+  /** Lucro normal ÷ lucro dos últimos 12 meses. Abaixo de 1 = lucro atual acima do normal. */
   normalProfit?: number;
   url: string;
 }
@@ -50,14 +50,19 @@ export function summarize(periods: Period[], url: string): Statements | null {
     const now = quarter(periods, end, key);
     return now === null ? null : { now, previous: quarter(periods, monthsBefore(end, 3), key), yearAgo: quarter(periods, monthsBefore(end, 12), key) };
   };
-  const last12 = (key: 'revenue' | 'profit') => [0, 3, 6, 9].map((m) => quarter(periods, monthsBefore(end, m), key)).reduce<number | null>((s, v) => (s === null || v === null ? null : s + v), 0);
+  const quarters = (key: 'revenue' | 'profit') => [0, 3, 6, 9].map((m) => quarter(periods, monthsBefore(end, m), key));
+  const last12 = (key: 'revenue' | 'profit') => quarters(key).reduce<number | null>((s, v) => (s === null || v === null ? null : s + v), 0);
   const out: Statements = { end, profit: trio('profit'), revenue: trio('revenue'), url };
   const revenue = last12('revenue');
   const profit = last12('profit');
   const years = periods.filter((x) => days(x) > 350 && x.end < end && x.revenue && x.revenue > 0 && x.profit !== null).sort((a, b) => b.end.localeCompare(a.end)).slice(0, 4);
   if (revenue && revenue > 0 && profit && profit > 0 && years.length >= 3) {
     const margins = [profit / revenue, ...years.map((x) => x.profit! / x.revenue!)];
-    out.normalProfit = Math.max(0.1, margins.reduce((a, b) => a + b, 0) / margins.length / margins[0]);
+    const byMargin = margins.reduce((a, b) => a + b, 0) / margins.length / margins[0];
+    // Um trimestre com mais de 40% do lucro do ano (venda de um ativo, por exemplo) sai da conta: valem os outros três.
+    const best = Math.max(...quarters('profit').map((v) => v!));
+    const withoutBest = best / profit > 0.4 ? ((profit - best) * 4) / 3 / profit : 1;
+    out.normalProfit = Math.max(0.1, Math.min(byMargin, withoutBest === 1 ? Infinity : withoutBest));
   }
   return out;
 }

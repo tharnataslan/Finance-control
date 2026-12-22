@@ -41,7 +41,7 @@ mais negociado de cada empresa):
 - *Valor estimado x preço, 35%.* Fluxo do acionista em dois estágios. Crescimento = ROE × lucro
   retido, até 15% ao ano por 5 anos e nunca acima do que a receita cresceu em 5 anos. Lucro = o de 12 meses
   ou o normal, o que for menor. Lucro normal = receita atual × margem média de 5 anos (4 anos fechados e os
-  últimos 12 meses). O detalhe mostra também o valor se o lucro cair 30%. Caixa distribuível = lucro × (1 − g/ROE). Depois, crescimento de
+  últimos 12 meses). Se um só trimestre trouxe mais de 40% do lucro do ano, valem os outros três. O detalhe mostra também o valor se o lucro cair 30%. Caixa distribuível = lucro × (1 − g/ROE). Depois, crescimento de
   inflação esperada + 1 ponto, até 5%, com retorno igual ao custo de capital. Desconto = juro longo
   do Tesouro + beta × 5 pontos. O beta parte de 0,8 e sobe com a dívida; bancos usam 1.
 - *Preço relativo, 30%.* Posição em P/L, em EV/EBITDA e no P/VP descontado o efeito do ROE (regressão).
@@ -70,7 +70,9 @@ maior nota (`FINALISTS`) e corrige a nota:
 
 - *Ações.* Lucro e receita do trimestre (CVM) contra o anterior e contra o mesmo trimestre do ano passado, que
   pesa mais por não sofrer com a época do ano. Sem o dado da CVM, usa o trimestre × 4 contra os 12 meses.
-- *FIIs.* FFO e rendimento distribuído: trimestre × 4 contra os 12 meses. Vacância acima de 15% tira 4 pontos.
+- *FIIs.* FFO e rendimento distribuído: trimestre × 4 contra os 12 meses. Alta
+  de 40% ou mais não dá vantagem, porque pode ser ganho único. Vacância acima de 15% tira 4 pontos e mudança
+  brusca tira 3.
 - *Preço em 12 meses.* Queda de 15% tira 4 pontos, de 30% tira 10; alta de 10% soma 3.
 - *Balanço com mais de 200 dias* tira 8.
 - *Critérios cumpridos.* Cada tipo tem uma lista do que um bom ativo deve ter (`checks` em `rules.ts`).
@@ -79,7 +81,7 @@ maior nota (`FINALISTS`) e corrige a nota:
 A situação é **Atenção** com prejuízo no trimestre, resultado 40% abaixo do ano passado ou do ritmo, queda de 45% no preço, balanço velho ou
 correção de −10 ou pior; **Promissor** com +3 ou mais e sem queda de 10%
 contra o trimestre anterior nem mudança brusca de vacância; **Estável** nos outros casos. Todo destaque mostra um ponto fraco. Ficam fora da disputa: ação sem histórico de balanços na CVM e
-fundo de segmento genérico sem carteira confirmada. Um ativo em Atenção
+fundo sem carteira confirmada nela. Um ativo em Atenção
 só vira destaque se todos os finalistas estiverem assim, e o texto avisa. Na renda fixa, o destaque é o
 título de maior nota, com a melhor opção para os outros objetivos.
 

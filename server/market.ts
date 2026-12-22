@@ -117,7 +117,11 @@ export async function scan(f: Fetch = fetch, now = new Date()): Promise<Investme
     result.rankings.acoes = { ...base, source: 'Fundamentus e CVM', items, considered: stocks.value.length };
   }
   else warnings.push('Ações: a fonte (Fundamentus) não respondeu.');
-  if (fiis.status === 'fulfilled') result.rankings.fiis = { ...base, source: 'Fundamentus e CVM', items: rankFiis(fiis.value.map((q) => ({ ...q, propertyShare: official.portfolios?.get(q.ticker)?.propertyShare, fundShare: official.portfolios?.get(q.ticker)?.fundShare })), macro), considered: fiis.value.length };
+  if (fiis.status === 'fulfilled') {
+    const items = rankFiis(fiis.value.map((q) => ({ ...q, propertyShare: official.portfolios?.get(q.ticker)?.propertyShare, fundShare: official.portfolios?.get(q.ticker)?.fundShare })), macro);
+    if (official.portfolios) for (const r of items) if (!official.portfolios.has(r.id)) r.unverified = 'Carteira não encontrada nos dados da CVM para conferir.';
+    result.rankings.fiis = { ...base, source: 'Fundamentus e CVM', items, considered: fiis.value.length };
+  }
   else warnings.push('Fundos imobiliários: a fonte (Fundamentus) não respondeu.');
   if (bonds.status === 'fulfilled') {
     const items = rankBonds(bonds.value.bonds, macro, today);

@@ -171,7 +171,7 @@ export function rankStocks(quotes: StockQuote[], macro: Macro): Ranked[] {
       else cautions.push(`${roeName} de ${p(roe)}, abaixo do custo de capital de ${p(iv.ke)}.`);
       if (q.dy >= 6) reasons.push(`Pagou ${p(q.dy)} do preço em dividendos nos últimos 12 meses.`);
       if (oddEarnings) cautions.push('O lucro parece fora do normal (ganho pontual ou setor cíclico), por isso a nota de preço foi limitada.');
-      if (peak >= 25) cautions.push(`O lucro de 12 meses está ${p(peak, 0)} acima do normal pela margem média de 5 anos. A conta usa o lucro normal.`);
+      if (peak >= 25) cautions.push(`O lucro de 12 meses está ${p(peak, 0)} acima do normal (margem média de 5 anos, sem trimestre fora do comum). A conta usa o lucro normal.`);
       else if (!known && !oddEarnings && pl < 5) cautions.push(`P/L de ${n(pl)} é muito baixo: o lucro pode estar no pico do ciclo e cair. Veja o histórico antes de confiar no valor estimado.`);
       if (q.dy > 12) cautions.push('Dividendo muito alto costuma ter parte extraordinária, que não se repete.');
       if (!fin && q.debtToEquity > 1.5) cautions.push(`Dívida de ${n(q.debtToEquity)} vez(es) o patrimônio.`);
@@ -184,7 +184,7 @@ export function rankStocks(quotes: StockQuote[], macro: Macro): Ranked[] {
         { label: 'Barata para o que rende', why: 'P/VP baixo só é bom quando o ROE não é baixo também. Aqui a comparação já desconta isso.', actual: `P/VP ${n(q.pvp, 2)}`, target: `até ${n(expectedPvp, 2)}`, ok: q.pvp <= expectedPvp },
         ...(fin ? [] : [{ label: 'Dívida sob controle', why: 'Dívida alta aumenta o risco e consome o lucro quando o juro está alto.', actual: `${n(q.debtToEquity, 2)} vez o patrimônio`, target: 'até 1 vez', ok: q.debtToEquity <= 1 }]),
         { label: 'Receita cresce mais que a inflação', why: 'Crescimento real sustenta o lucro dos próximos anos.', actual: `${p(q.revenueGrowth5y)} ao ano em 5 anos`, target: `acima de ${p(macro.ipca12m)}`, ok: q.revenueGrowth5y > macro.ipca12m },
-        { label: 'Lucro dentro do normal', why: 'Lucro muito acima da média costuma ser passageiro, no pico do ciclo.', actual: !known ? `P/L ${n(pl)}` : peak >= 5 ? `${p(peak, 0)} acima da média de 5 anos` : 'dentro da média de 5 anos', target: known ? 'até 25% acima' : 'P/L de 5 ou mais', ok: !oddEarnings && (known ? peak <= 25 : pl >= 5) },
+        { label: 'Lucro dentro do normal', why: 'Lucro muito acima da média costuma ser passageiro, no pico do ciclo.', actual: !known ? `P/L ${n(pl)}` : peak >= 5 ? `${p(peak, 0)} acima do normal` : 'dentro do normal de 5 anos', target: known ? 'até 25% acima' : 'P/L de 5 ou mais', ok: !oddEarnings && (known ? peak <= 25 : pl >= 5) },
         { label: 'Fácil de comprar e vender', why: 'Com pouca negociação, é difícil sair sem perder no preço.', actual: `${bigMoney(q.liquidity)} por dia`, target: 'R$ 10 mi ou mais', ok: q.liquidity >= 10_000_000 },
       ];
 

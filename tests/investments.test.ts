@@ -163,13 +163,16 @@ describe('balanços e carteiras da CVM', () => {
     expect(s.profit).toEqual({ now: 20, previous: 30, yearAgo: 16 });
     // 12 meses: lucro 100 sobre receita 400 = 25%. Anos: 21,47%, 10%, 10%, 10%.
     expect(s.normalProfit).toBeCloseTo((0.25 + 73 / 340 + 0.3) / 5 / 0.25, 10);
+    // Um trimestre com a venda de um ativo não vira lucro permanente: valem os outros três.
+    const sale = base.map((x) => (x.end === '2025-12-31' ? { ...x, profit: 248 } : x));
+    expect(summarize(sale, 'https://x')!.normalProfit).toBeCloseTo(Math.min((275 / 400 + 248 / 340 + 0.3) / 5 / (275 / 400), 100 / 275), 10);
     expect(summarize(base.slice(0, 7), 'https://x')!.normalProfit).toBeUndefined();
   });
   it('lucro de pico derruba o valor estimado; lucro abaixo do normal não o aumenta', () => {
     const value = (normalProfit?: number) => rankStocks([stock({ normalProfit }), stock({ ticker: 'BBBB3', pl: 12 })], macro).find((r) => r.id === 'AAAA3')!;
     expect(value(0.5).fairValue!).toBeLessThan(value(1).fairValue! * 0.6);
     expect(value(3).fairValue).toBe(value(1).fairValue);
-    expect(value(0.5).checks.find((c) => c.label === 'Lucro dentro do normal')).toMatchObject({ ok: false, actual: '100% acima da média de 5 anos' });
+    expect(value(0.5).checks.find((c) => c.label === 'Lucro dentro do normal')).toMatchObject({ ok: false, actual: '100% acima do normal' });
   });
   it('lucro não cresce no modelo mais do que a receita cresceu', () => {
     expect(intrinsicValue(stock({ revenueGrowth5y: 3 }), macro)!.growth).toBe(3);
