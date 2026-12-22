@@ -44,23 +44,21 @@ export function riskTopic(title: string): string | null {
   return TOPICS.find(([, re]) => re.test(t))?.[0] ?? null;
 }
 
-/** O índice separa a pontuação com espaços: "Cury ( CURY3 ) sobe 3 , 5 %". */
-export const tidyTitle = (s: string) => s.replace(/\s+/g, ' ').replace(/\s+([,.;:!?%)])/g, '$1').replace(/([(])\s+/g, '$1').replace(/(\d),\s(\d)/g, '$1,$2').trim();
+/** A busca mistura páginas de cotação e indicadores com notícias. Só as notícias interessam. */
+export function isArticle(title: string, url: string): boolean {
+  return !/\/(quotes?|equities|market-data|cotac(ao|oes)|cotahist|symbols?|stocks?\/[A-Z]{4}\d{1,2}|acoes\/[a-z]{4}\d{1,2}|fiis\/[a-z]{4}\d{1,2}|fundos-imobiliarios\/[a-z]{4}\d{1,2})(\/|$|\?)/i.test(url)
+    && !/share news today|stock (forecast|price)|cotacao (de )?hoje|^[^a-z]*cotacao\b|historico de cotacoes/i.test(plain(title));
+}
 
 export const NEWS_PER_ASSET = 5;
 
-/** Separa as notícias por ativo: as mais novas primeiro, sem títulos repetidos em sites diferentes. */
-export function sortNews(articles: Article[], assets: NewsAsset[]): Record<string, NewsItem[]> {
-  const out: Record<string, NewsItem[]> = {};
-  const sorted = [...articles].sort((a, b) => b.date.localeCompare(a.date));
-  for (const asset of assets) {
-    const seen = new Set<string>();
-    out[asset.id] = sorted.filter((a) => {
-      const key = plain(a.title).toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 60);
-      if (!mentions(a.title, asset) || seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    }).slice(0, NEWS_PER_ASSET).map((a) => ({ title: a.title, url: a.url, source: a.domain, date: a.date, topic: riskTopic(a.title) }));
-  }
-  return out;
+/** As notícias do ativo: as mais novas primeiro, sem títulos repetidos em sites diferentes. */
+export function sortNews(articles: Article[], asset: NewsAsset): NewsItem[] {
+  const seen = new Set<string>();
+  return [...articles].sort((a, b) => b.date.localeCompare(a.date)).filter((a) => {
+    const key = plain(a.title).toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 60);
+    if (!mentions(a.title, asset) || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }).slice(0, NEWS_PER_ASSET).map((a) => ({ title: a.title, url: a.url, source: a.domain, date: a.date, topic: riskTopic(a.title) }));
 }

@@ -168,7 +168,7 @@ export interface NewsItem {
   url: string;
   /** Site que publicou. */
   source: string;
-  /** Dia em que o índice encontrou a notícia, AAAA-MM-DD. */
+  /** Data informada pelo feed, AAAA-MM-DD. */
   date: string;
   /** Tema de risco citado no título, ou null. */
   topic: string | null;

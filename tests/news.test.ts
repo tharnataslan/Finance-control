@@ -1,14 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { news, newsUrl, readAssets } from '../server/news';
+import { news, newsUrl, readAssets, readFeed } from '../server/news';
 import { mergeScan } from '../src/app/investments';
-import { brandName, mentions, riskTopic, sortNews, tidyTitle } from '../src/domain/valuation/news';
+import { brandName, isArticle, mentions, riskTopic, sortNews } from '../src/domain/valuation/news';
 import type { InvestmentScan } from '../src/domain/valuation/types';
 
 const CURY = { id: 'CURY3', name: 'CURY S/A ON NM' };
 const PINE = { id: 'PINE4', name: 'Pine PN' };
 const RBVA = { id: 'RBVA11', name: 'RIO BRAVO RENDA VAREJO FUNDO DE INVESTIMENTO IMOBILIÁRIO DE RESPONSABILIDADE LIMITADA' };
-const art = (title: string, date = '20261220T101500Z', o = {}) => ({ title, url: `https://www.site.com.br/${encodeURIComponent(title)}`, domain: 'site.com.br', seendate: date, ...o });
-const reply = (body: unknown) => (async () => (typeof body === 'string' ? new Response(body) : Response.json(body))) as unknown as typeof fetch;
+const NOW = new Date('2026-12-22T15:00:00Z');
+const item = (title: string, date = 'Sun, 20 Dec 2026 10:15:00 GMT', link = 'http://www.bing.com/news/apiclick.aspx?ref=x&amp;url=https%3a%2f%2fwww.site.com.br%2fnoticia') => `<item><title>${title}</title><link>${link}</link><pubDate>${date}</pubDate><News:Source>Site</News:Source></item>`;
+const feed = (...items: string[]) => `<?xml version="1.0"?><rss version="2.0"><channel><title>x</title>${items.join('')}</channel></rss>`;
+const reply = (body: string) => (async () => new Response(body)) as unknown as typeof fetch;
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -39,28 +41,34 @@ describe('notícias dos finalistas', () => {
     ];
     for (const [t, topic] of cases) expect([t, riskTopic(t)]).toEqual([t, topic]);
   });
-  it('arruma a pontuação separada do índice', () => expect(tidyTitle('Cury ( CURY3 ) sobe 3 , 5 % : veja')).toBe('Cury (CURY3) sobe 3,5%: veja'));
+  it('páginas de cotação não são notícia', () => {
+    expect(isArticle('Cury (CURY3)', 'https://finance.yahoo.com/quote/CURY3.SA/')).toBe(false);
+    expect(isArticle('Cury (CURY3)', 'https://br.advfn.com/bolsa-de-valores/bovespa/x-CURY3/cotacao')).toBe(false);
+    expect(isArticle('CURY3 Share News Today', 'https://x.com/a')).toBe(false);
+    expect(isArticle('Cury (CURY3) lucra mais', 'https://www.site.com.br/mercados/cury-lucra-mais/')).toBe(true);
+  });
   it('mais novas primeiro, sem repetidas, no máximo 5', () => {
     const a = (title: string, date: string) => ({ title, date, url: `https://x/${date}`, domain: 'x' });
-    const r = sortNews([a('Cury sobe', '2026-12-01'), a('Cury sobe!', '2026-12-02'), ...Array.from({ length: 6 }, (_, i) => a(`Cury notícia ${i}`, `2026-12-1${i}`))], [CURY, PINE]);
-    expect(r.CURY3).toHaveLength(5);
-    expect(r.CURY3[0].date).toBe('2026-12-15');
-    expect(r.PINE4).toEqual([]);
+    const r = sortNews([a('Cury sobe', '2026-12-01'), a('Cury sobe!', '2026-12-02'), ...Array.from({ length: 6 }, (_, i) => a(`Cury notícia ${i}`, `2026-12-1${i}`))], CURY);
+    expect(r).toHaveLength(5);
+    expect(r[0].date).toBe('2026-12-15');
   });
-  it('recusa pedido fora do formato e monta uma só consulta', () => {
+  it('recusa pedido fora do formato', () => {
     expect(readAssets('CURY3:CURY S/A|RBVA11:RIO')).toEqual([{ id: 'CURY3', name: 'CURY S/A' }, { id: 'RBVA11', name: 'RIO' }]);
     for (const t of [null, '', 'x', 'CURY3) OR (a', Array(27).fill('CURY3:x').join('|')]) expect(readAssets(t)).toBeNull();
-    expect(new URL(newsUrl([CURY, RBVA])).searchParams.get('query')).toBe('(CURY3 OR RBVA11) sourcelang:portuguese');
+    expect(new URL(newsUrl('CURY3')).searchParams.get('q')).toBe('CURY3');
   });
-  it('lê a resposta e descarta link que não é da web ou sem data', async () => {
-    const r = await news(reply({ articles: [art('Cury ( CURY3 ) tem lucro'), art('Cury A', '20261221T000000Z', { url: 'javascript:alert(1)' }), art('Cury B', 'ontem')] }), [CURY], 0);
-    expect(r.CURY3).toEqual([{ title: 'Cury (CURY3) tem lucro', url: expect.stringMatching(/^https:/), source: 'site.com.br', date: '2026-12-20', topic: null }]);
+  it('lê o RSS e descarta notícia antiga, sem data ou com link inseguro', async () => {
+    const xml = feed(item('Cury (CURY3) &amp; Plano t&#234;m lucro'), item('Cury A', 'Thu, 10 Aug 2023 01:07:00 GMT'), item('Cury B', 'ontem'), item('Cury C', undefined, 'javascript:alert(1)'));
+    expect(await news(reply(xml), [CURY], NOW)).toEqual({ CURY3: [{ title: 'Cury (CURY3) & Plano têm lucro', url: expect.stringMatching(/^https:\/\/www\.bing\.com\//), source: 'Site', date: '2026-12-20', topic: null }] });
   });
-  it('sem resultado devolve lista vazia; recusa em texto vira erro depois de tentar de novo', async () => {
-    expect(await news(reply({}), [CURY], 0)).toEqual({ CURY3: [] });
-    const f = vi.fn(reply('Please limit requests to one every 5 seconds.'));
-    await expect(news(f, [CURY], 0)).rejects.toThrow(/GDELT recusou/);
-    expect(f).toHaveBeenCalledTimes(2);
+  it('sem resultado é lista vazia; ativo sem resposta fica fora; tudo fora do ar é erro', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(await news(reply(feed()), [CURY], NOW)).toEqual({ CURY3: [] });
+    const half = (async (u: string) => (u.includes('PINE4') ? new Response('', { status: 503 }) : new Response(feed()))) as unknown as typeof fetch;
+    expect(await news(half, [CURY, PINE], NOW)).toEqual({ CURY3: [] });
+    expect(() => readFeed('<html>bloqueado</html>')).toThrow(/RSS/);
+    await expect(news(reply('<html>'), [CURY], NOW)).rejects.toThrow(/nenhum ativo/);
   });
   it('atualizar o ranking mantém as notícias anteriores até as novas chegarem', () => {
     const s = { version: 4, generatedAt: '', macro: {}, rankings: {}, warnings: [] } as unknown as InvestmentScan;

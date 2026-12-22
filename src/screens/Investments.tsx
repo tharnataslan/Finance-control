@@ -278,7 +278,7 @@ function News({ batch, id, state }: { batch?: NewsBatch; id: string; state: 'idl
           </a>
         ))}
       </Section>
-      {batch && <p className="mt-2 px-1 text-[12px] text-ink2">Buscadas em {when(batch.fetchedAt)}{state === 'failed' ? ' (a busca de agora falhou)' : ''} no <a className="text-accent" href="https://www.gdeltproject.org/" target="_blank" rel="noreferrer">GDELT Project</a>. O alerta vem de palavras do título e não muda a nota.</p>}
+      {batch && <p className="mt-2 px-1 text-[12px] text-ink2">Buscadas em {when(batch.fetchedAt)}{state === 'failed' ? ' (a busca de agora falhou)' : ''} no Bing Notícias. O alerta vem de palavras do título e não muda a nota.</p>}
     </div>
   );
 }

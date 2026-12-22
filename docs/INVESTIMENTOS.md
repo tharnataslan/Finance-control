@@ -24,7 +24,7 @@ calculado. O servidor reaproveita um resultado completo por até 10 minutos.
 | Balanços das empresas | CVM, dados abertos (ITR e DFP) | Oficial. Trimestre, ano e lucro normal de 5 anos |
 | Carteira e vacância dos FIIs | CVM, informes mensal e trimestral | Oficial, mas preenchido pelo próprio fundo |
 | Comunicados das empresas | CVM, dados abertos (FCA e IPE) | Oficial, atualizado semanalmente. Só ações |
-| Notícias dos finalistas | GDELT Project (DOC 2.0) | Aberto, com citação obrigatória. Uma consulta a cada 5 s; pode recusar em horário cheio |
+| Notícias dos finalistas | RSS de busca do Bing Notícias | Liberado pela Microsoft só para leitor pessoal e não comercial |
 | Selic e IPCA | Banco Central (SGS 432 e 13522) | Oficial. Reserva da Selic: histórico do Copom |
 | Inflação esperada | Banco Central (Focus, 12 meses) | Oficial. Reserva: IPCA de 12 meses |
 | Títulos públicos | Tesouro Transparente | Oficial, atualizado em dias úteis |
@@ -98,12 +98,13 @@ topo que cumprem o essencial também são pesquisados.
 
 ## Notícias
 
-`GET /api/noticias` roda depois do ranking, para uma fonte lenta não derrubar a triagem. Faz uma só consulta ao
-GDELT com os códigos dos finalistas (30 dias, em português) e guarda por 1 hora no CDN. A notícia só é ligada ao ativo se o
+`GET /api/noticias` roda depois do ranking, para uma fonte lenta não derrubar a triagem. Busca o código
+de cada finalista (30 dias), tira páginas de cotação e guarda por 1 hora no CDN. A notícia só é ligada ao ativo se o
 título traz o código ou o nome. `news.ts` avisa quando o título cita um tema de risco (recuperação judicial, fraude,
 calote, corte de dividendos e outros). É regra de palavras: pode errar, por isso não muda a nota nem o destaque.
 Guardamos só título, site, data e link. Google Notícias proíbe robôs e os termos do Money Times e do Seu Dinheiro
-proíbem reproduzir o conteúdo, por isso não são lidos direto.
+proíbem reproduzir o conteúdo, por isso não são lidos direto. O GDELT é aberto, mas recusou as conexões nos testes de
+dez/2026. Se o app deixar de ser pessoal, a fonte precisa mudar.
 
 ## Para o seu bolso
 

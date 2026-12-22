@@ -2,7 +2,7 @@
 import { FINALISTS, passesEssentials, pickHighlight, readResearch } from '../src/domain/valuation/highlights.js';
 import { cvmRows, parseDetail } from '../src/domain/valuation/parse.js';
 import type { Fact, InvestmentScan, Ranked } from '../src/domain/valuation/types.js';
-import { html, type Fetch } from './http.js';
+import { html, pool, type Fetch } from './http.js';
 import type { Portfolio, Statements } from '../src/domain/valuation/statements.js';
 import { cvmYears } from './cvm.js';
 
@@ -37,14 +37,6 @@ export async function filings(f: Fetch, tickers: string[], cnpj: Map<string, str
   }
   for (const [k, v] of out) out.set(k, v.sort((a, b) => b.date.localeCompare(a.date)).slice(0, 5));
   return out;
-}
-
-/** Roda no máximo `size` tarefas ao mesmo tempo, para não pesar no site da fonte. */
-async function pool<T>(items: T[], size: number, task: (item: T) => Promise<void>) {
-  const queue = [...items];
-  await Promise.all(Array.from({ length: size }, async () => {
-    for (let next = queue.shift(); next !== undefined; next = queue.shift()) await task(next);
-  }));
 }
 
 /** Os de maior nota e até 4 que cumprem todos os critérios essenciais fora do topo. */

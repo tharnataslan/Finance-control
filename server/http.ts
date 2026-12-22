@@ -25,3 +25,11 @@ export async function retry<T>(task: () => Promise<T>, waits = [700, 2000]): Pro
   }
   return task();
 }
+
+/** Roda no máximo `size` tarefas ao mesmo tempo, para não pesar no site da fonte. */
+export async function pool<T>(items: T[], size: number, task: (item: T) => Promise<void>) {
+  const queue = [...items];
+  await Promise.all(Array.from({ length: size }, async () => {
+    for (let next = queue.shift(); next !== undefined; next = queue.shift()) await task(next);
+  }));
+}
