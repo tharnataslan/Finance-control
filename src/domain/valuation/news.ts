@@ -31,9 +31,10 @@ const TOPICS: [string, RegExp][] = [
   ['recuperação judicial ou falência', /recuperacao (extra)?judicial|falencia|insolvencia/],
   ['investigação ou fraude', /investiga|fraude|policia federal|operacao da pf|irregularidade|processo (administrativo )?da cvm|cvm (abre|apura|acusa)/],
   ['calote ou atraso', /calote|inadimplen|default|atras\w* (de |do |no |nos |o |os )?(pagamento|alugue)/],
-  ['corte de dividendos', /(cort|suspend|reduz|cancel|diminu)\w*( \w+){0,3} (dividendo|provento|rendimento)|(dividendo|provento|rendimento)s?( \w+){0,2} (menor|cai|caem|suspens|cortad|reduzid)/],
+  ['corte de dividendos', /(reducao|corte|suspensao) (d[eoa]s? )(\w+ )?(dividendo|provento|rendimento)|(cort|suspend|reduz|cancel|diminu)\w*( \w+){0,3} (dividendo|provento|rendimento)|(dividendo|provento|rendimento)s?( \w+){0,2} (menor|cai|caem|suspens|cortad|reduzid)/],
   ['resultado pior', /prejuizo|lucro( \w+){0,4} (cai|recua|encolhe|despenca|tomba)|(queda|recuo|tombo) (de \S+ )?(no|do|de) lucro/],
-  ['recomendação ou nota rebaixada', /rebaix/],
+  ['recomendação ou preço-alvo cortado', /rebaix|(cort|reduz)\w* (o )?preco alvo/],
+  ['mercado reagiu mal', /(maior queda|despenca|desaba|derrete|tomba)|\bcai\w* (forte|[1-9]\d)/],
   ['saída de inquilino', /(inquilin|locatari)\w*( \w+){0,4} (deix|sai|desocup|rescind|devolv)|rescisao|desocupacao|vacancia( \w+){0,2} (sobe|aumenta|cresce|dispara)/],
   ['troca no comando', /renuncia|(troca|saida) (de|do|da) (ceo|presidente|cfo|diretor)|(ceo|presidente|cfo)( \w+){0,3} (deixa|sai)/],
 ];
@@ -44,9 +45,10 @@ export function riskTopic(title: string): string | null {
   return TOPICS.find(([, re]) => re.test(t))?.[0] ?? null;
 }
 
-/** A busca mistura páginas de cotação e indicadores com notícias. Só as notícias interessam. */
+/** A busca mistura cotações, indicadores e textos em outras línguas. Só notícias em português interessam. */
 export function isArticle(title: string, url: string): boolean {
   return !/\/(quotes?|equities|market-data|cotac(ao|oes)|cotahist|symbols?|stocks?\/[A-Z]{4}\d{1,2}|acoes\/[a-z]{4}\d{1,2}|fiis\/[a-z]{4}\d{1,2}|fundos-imobiliarios\/[a-z]{4}\d{1,2})(\/|$|\?)/i.test(url)
+    && !/\b(the|stock|shares|board|annonce|annuncia|aktie|beschlossen|dividende|pagabile)\b/i.test(title)
     && !/share news today|stock (forecast|price)|cotacao (de )?hoje|^[^a-z]*cotacao\b|historico de cotacoes/i.test(plain(title));
 }
 
@@ -55,10 +57,13 @@ export const NEWS_PER_ASSET = 5;
 /** As notícias do ativo: as mais novas primeiro, sem títulos repetidos em sites diferentes. */
 export function sortNews(articles: Article[], asset: NewsAsset): NewsItem[] {
   const seen = new Set<string>();
-  return [...articles].sort((a, b) => b.date.localeCompare(a.date)).filter((a) => {
+  const newest = (a: { date: string }, b: { date: string }) => b.date.localeCompare(a.date);
+  const own = [...articles].sort(newest).filter((a) => {
     const key = plain(a.title).toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 60);
     if (!mentions(a.title, asset) || seen.has(key)) return false;
     seen.add(key);
     return true;
-  }).slice(0, NEWS_PER_ASSET).map((a) => ({ title: a.title, url: a.url, source: a.domain, date: a.date, topic: riskTopic(a.title) }));
+  }).map((a) => ({ title: a.title, url: a.url, source: a.domain, date: a.date, topic: riskTopic(a.title) }));
+  // Um alerta mais antigo não pode sumir atrás de notícias comuns mais novas.
+  return [...own.filter((n) => n.topic), ...own.filter((n) => !n.topic)].slice(0, NEWS_PER_ASSET).sort(newest);
 }

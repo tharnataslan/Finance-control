@@ -33,7 +33,12 @@ describe('notícias dos finalistas', () => {
       ['Fundo sofre calote de inquilino', 'calote ou atraso'],
       ['Petrobras corta dividendos', 'corte de dividendos'],
       ['Lucro líquido da Marcopolo cai 31%', 'resultado pior'],
-      ['BTG rebaixa Vulcabras', 'recomendação ou nota rebaixada'],
+      ['BTG rebaixa Vulcabras', 'recomendação ou preço-alvo cortado'],
+      ['Petrobras: BBA corta preço-alvo, mas mantém compra', 'recomendação ou preço-alvo cortado'],
+      ['RZTR11 alerta para possível redução dos dividendos', 'corte de dividendos'],
+      ['Marcopolo (POMO4) tem maior queda após balanço', 'mercado reagiu mal'],
+      ['RBVA11 aluga imóvel em Recife e reduz vacância', null],
+      ['Dólar cai a R$ 5,65 e Petrobras sobe', null],
       ['Inquilina deixa galpão do fundo', 'saída de inquilino'],
       ['Presidente da Petrobras deixa o cargo', 'troca no comando'],
       ['Cury paga dividendos e lucro sobe 23%', null],
@@ -45,6 +50,7 @@ describe('notícias dos finalistas', () => {
     expect(isArticle('Cury (CURY3)', 'https://finance.yahoo.com/quote/CURY3.SA/')).toBe(false);
     expect(isArticle('Cury (CURY3)', 'https://br.advfn.com/bolsa-de-valores/bovespa/x-CURY3/cotacao')).toBe(false);
     expect(isArticle('CURY3 Share News Today', 'https://x.com/a')).toBe(false);
+    expect(isArticle('Banco Pine stock: Board authorizes buyback', 'https://x.com/a')).toBe(false);
     expect(isArticle('Cury (CURY3) lucra mais', 'https://www.site.com.br/mercados/cury-lucra-mais/')).toBe(true);
   });
   it('mais novas primeiro, sem repetidas, no máximo 5', () => {
@@ -52,6 +58,9 @@ describe('notícias dos finalistas', () => {
     const r = sortNews([a('Cury sobe', '2026-12-01'), a('Cury sobe!', '2026-12-02'), ...Array.from({ length: 6 }, (_, i) => a(`Cury notícia ${i}`, `2026-12-1${i}`))], CURY);
     expect(r).toHaveLength(5);
     expect(r[0].date).toBe('2026-12-15');
+    const old = sortNews([a('Cury sofre calote', '2026-11-25'), ...Array.from({ length: 6 }, (_, i) => a(`Cury notícia ${i}`, `2026-12-1${i}`))], CURY);
+    expect(old).toHaveLength(5);
+    expect(old[4].topic).toBe('calote ou atraso');
   });
   it('recusa pedido fora do formato', () => {
     expect(readAssets('CURY3:CURY S/A|RBVA11:RIO')).toEqual([{ id: 'CURY3', name: 'CURY S/A' }, { id: 'RBVA11', name: 'RIO' }]);
