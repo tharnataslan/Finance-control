@@ -133,7 +133,7 @@ function weakness(r: Ranked): string {
   const failed = r.checks.filter((c) => !c.ok).slice(0, bad ? 1 : 2).map((c) => `não cumpre “${lower(c.label)}” (${c.actual})`);
   const all = [...(bad ? [lower(bad.text).replace(/\.$/, '')] : []), ...failed];
   if (all.length) return `${all.join('; ')}.`;
-  return r.cautions[0] ? lower(r.cautions[0]) : 'nenhum critério falhou, mas o app não avalia gestão, contratos nem notícias.';
+  return r.cautions[0] ? lower(r.cautions[0]) : 'nenhum critério falhou, mas o app não avalia gestão nem contratos.';
 }
 
 /** Cumpre todos os critérios essenciais e tem nota boa: merece ser pesquisado mesmo fora do topo. */

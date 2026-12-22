@@ -198,6 +198,7 @@ try {
     window.__marketDown = false;
     window.fetch = (input, init) => (String(input) === '/api/investimentos'
       ? Promise.resolve(window.__marketDown ? Response.json({ error: 'As fontes de dados não responderam.' }, { status: 502 }) : Response.json(body))
+      : String(input).startsWith('/api/noticias?') ? Promise.resolve(Response.json({ fetchedAt: body.generatedAt, items: Object.fromEntries(new URL(String(input), location.href).searchParams.get('ativos').split('|').map((x) => x.split(':')[0]).map((id) => [id, [{ title: `Lucro de ${id} cai 12% no trimestre`, url: 'https://example.com/n', source: 'example.com', date: '2026-12-20', topic: 'resultado pior' }]])) }))
       : real(input, init));
   }, SCAN);
   await A.click('nav >> text=Investimentos');
@@ -209,6 +210,7 @@ try {
   ok('Investimentos: topo mostra o melhor de cada tipo', (await A.locator('section:has(h2:has-text("Melhores opções agora")) button').count()) === 3);
   await A.locator('section:has(h2:has-text("Melhores opções agora")) button').first().click();
   ok('Investimentos: destaque explica o porquê, os critérios, a situação recente e os outros', (await Promise.all([/Por que (é o destaque|chegou mais perto)/, 'Critérios de um bom investimento', 'Situação recente', 'Por que não os outros finalistas'].map((t) => A.locator(`${dlg} h2`).filter({ hasText: t }).count()))).every((c) => c === 1));
+  ok('Investimentos: notícias com fonte, data, link e alerta', await A.locator(`${dlg} a[href="https://example.com/n"]`).filter({ hasText: 'Para ler: resultado pior' }).filter({ hasText: 'example.com, 20/12/2026' }).isVisible());
   ok('Investimentos: mostra a situação da pessoa para investir', (await Promise.all(['Sobra por mês', 'Livre para investir hoje', 'Já investido'].map((t) => A.locator(`section:has(h2:has-text("Para o seu bolso")) >> text=${t}`).count()))).every((c) => c === 1));
   const viewport = A.viewportSize();
   await A.setViewportSize({ width: viewport.width, height: 2600 });

@@ -163,10 +163,28 @@ export interface Ranking {
   highlight: Highlight | null;
 }
 
+export interface NewsItem {
+  title: string;
+  url: string;
+  /** Site que publicou. */
+  source: string;
+  /** Dia em que o índice encontrou a notícia, AAAA-MM-DD. */
+  date: string;
+  /** Tema de risco citado no título, ou null. */
+  topic: string | null;
+}
+
+export interface NewsBatch {
+  fetchedAt: string;
+  items: Record<string, NewsItem[]>;
+}
+
 export interface InvestmentScan {
   version: 4;
   generatedAt: string;
   macro: Macro;
   rankings: Partial<Record<AssetClass, Ranking>>;
   warnings: string[];
+  /** Buscadas depois do ranking. Ausente = a fonte de notícias não respondeu. */
+  news?: NewsBatch;
 }

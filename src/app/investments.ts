@@ -1,5 +1,5 @@
 /** Triagem de investimentos no aparelho: busca na função do servidor e guarda o último resultado para uso offline. */
-import type { AssetClass, InvestmentScan } from '../domain/valuation/types';
+import type { AssetClass, InvestmentScan, NewsBatch } from '../domain/valuation/types';
 import { getMeta, openLocalDB, setMeta } from '../sync/localdb';
 
 const KEY = 'investmentScan';
@@ -28,7 +28,7 @@ async function saveScan(userId: string, scan: InvestmentScan) {
 export function mergeScan(previous: InvestmentScan | null, next: InvestmentScan): InvestmentScan {
   const rankings = { ...next.rankings };
   for (const k of Object.keys(previous?.rankings ?? {}) as AssetClass[]) rankings[k] ??= previous!.rankings[k];
-  return { ...next, rankings };
+  return { ...next, rankings, ...(next.news ?? previous?.news ? { news: next.news ?? previous!.news } : {}) };
 }
 
 export async function refreshScan(userId: string, previous: InvestmentScan | null): Promise<InvestmentScan> {
@@ -43,4 +43,16 @@ export async function refreshScan(userId: string, previous: InvestmentScan | nul
   const merged = mergeScan(previous, body);
   await saveScan(userId, merged);
   return merged;
+}
+
+/** Notícias dos ativos pesquisados. Se a busca falha, a lista anterior continua, com a data dela. */
+export async function refreshNews(userId: string, scan: InvestmentScan): Promise<InvestmentScan> {
+  const assets = (['acoes', 'fiis'] as const).flatMap((k) => (scan.rankings[k]?.items ?? []).filter((r) => r.research).map((r) => `${r.id}:${r.research!.name.replace(/[|:]/g, ' ')}`)).slice(0, 26);
+  if (!assets.length) return scan;
+  const res = await fetch(`/api/noticias?ativos=${encodeURIComponent(assets.join('|'))}`, { signal: AbortSignal.timeout(62_000) });
+  const body = (await res.json()) as NewsBatch;
+  if (!res.ok || !body.items) throw new Error('Notícias indisponíveis');
+  const next = { ...scan, news: { fetchedAt: body.fetchedAt, items: body.items } };
+  await saveScan(userId, next);
+  return next;
 }

@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Check as CheckIcon, ChevronRight, RefreshCw, X } from 'lucide-react';
-import { loadScan, refreshScan } from '../app/investments';
+import { loadScan, refreshNews, refreshScan } from '../app/investments';
 import { useAuth } from '../app/auth';
 import { useUI } from '../app/ui';
-import type { AssetClass, Fact, Highlight, InvestmentScan, Outlook, Ranked, Ranking } from '../domain/valuation/types';
+import type { AssetClass, Fact, Highlight, InvestmentScan, NewsBatch, Outlook, Ranked, Ranking } from '../domain/valuation/types';
 import { Button, Empty, Row, Screen, Section, Segmented, Sheet, cx } from '../ui/kit';
 import { dateBR } from '../ui/format';
 import { MyMoney, OfferCheck } from '../components/InvestmentTools';
@@ -31,6 +31,7 @@ export function Investments() {
   const [scan, setScan] = useState<InvestmentScan | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [newsState, setNewsState] = useState<'idle' | 'busy' | 'failed'>('idle');
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<Ranked | null>(null);
   const [help, setHelp] = useState(false);
@@ -45,7 +46,11 @@ export function Investments() {
     setBusy(true);
     setError(null);
     try {
-      setScan(await refreshScan(userId, scan));
+      const next = await refreshScan(userId, scan);
+      setScan(next);
+      // As notícias vêm depois: a fonte é lenta e não pode segurar o ranking.
+      setNewsState('busy');
+      refreshNews(userId, next).then((s) => { setScan(s); setNewsState('idle'); }, () => setNewsState('failed'));
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Não foi possível buscar os dados agora.');
     } finally {
@@ -56,7 +61,7 @@ export function Investments() {
   const ranking = scan?.rankings[tab];
   return (
     <Screen title="Investimentos" right={
-      <Button small variant="secondary" disabled={busy || !loaded} onClick={refresh}>
+      <Button small variant="secondary" disabled={busy || newsState === 'busy' || !loaded} onClick={refresh}>
         <RefreshCw size={16} className={cx(busy && 'animate-spin')} aria-hidden /> {busy ? 'Buscando…' : 'Atualizar'}
       </Button>
     }>
@@ -94,7 +99,7 @@ export function Investments() {
         <button className="min-h-11 text-accent" onClick={() => setHelp(true)}>Como a nota é calculada</button>
       </div>
 
-      {open && <Detail item={open} highlight={highlightOf(scan, open.id)} onOpen={(id) => setOpen(findItem(scan, id))} onClose={() => setOpen(null)} />}
+      {open && <Detail item={open} highlight={highlightOf(scan, open.id)} news={scan?.news} newsState={newsState} onOpen={(id) => setOpen(findItem(scan, id))} onClose={() => setOpen(null)} />}
       {help && <Help onClose={() => setHelp(false)} />}
     </Screen>
   );
@@ -128,6 +133,7 @@ function Highlights({ scan, onOpen }: { scan: InvestmentScan; onOpen: (r: Ranked
               </div>
               {item.research && <div className="truncate text-[13px] text-ink2">{item.research.name}</div>}
               {h.solid ? <p className="mt-1 text-[14px]">{h.headline}</p> : <p className="mt-1 text-[13px] text-ink2"><span className="font-medium">O que falta:</span> {h.missing[0]}</p>}
+              {newsAlert(scan.news, item.id) && <p className="mt-1 text-[13px] text-warn"><span className="font-medium">Notícia para ler:</span> {newsAlert(scan.news, item.id)}</p>}
               {h.solid && h.risk && <p className="mt-1 text-[13px] text-ink2"><span className="font-medium">Ponto fraco:</span> {h.risk}</p>}
             </div>
             <ChevronRight size={18} className="shrink-0 text-ink3" aria-hidden />
@@ -169,7 +175,7 @@ function RankingList({ title, ranking, onOpen }: { title: string; ranking: Ranki
   );
 }
 
-function Detail({ item, highlight, onOpen, onClose }: { item: Ranked; highlight: Highlight | null; onOpen: (id: string) => void; onClose: () => void }) {
+function Detail({ item, highlight, news, newsState, onOpen, onClose }: { item: Ranked; highlight: Highlight | null; news?: NewsBatch; newsState: 'idle' | 'busy' | 'failed'; onOpen: (id: string) => void; onClose: () => void }) {
   const met = item.checks.filter((c) => c.ok).length;
   return (
     <Sheet key={item.id} open onClose={onClose} title={item.title}>
@@ -210,6 +216,7 @@ function Detail({ item, highlight, onOpen, onClose }: { item: Ranked; highlight:
           ))}
         </Section>
         {item.research && <Facts title="Situação recente" facts={item.research.facts} />}
+        {item.research && <News batch={news} id={item.id} state={newsState} />}
         {item.research && item.research.filings.length > 0 && <Facts title="Comunicados oficiais (90 dias)" facts={item.research.filings} />}
         {highlight && highlight.others.length > 0 && (
           <Section title={item.research ? 'Por que não os outros finalistas' : 'Se o seu objetivo for outro'}>
@@ -254,6 +261,28 @@ function Facts({ title, facts }: { title: string; facts: Fact[] }) {
   );
 }
 
+/** Temas de risco citados nas notícias do ativo, sem repetir. */
+const newsAlert = (batch: NewsBatch | undefined, id: string) => [...new Set((batch?.items[id] ?? []).flatMap((n) => n.topic ?? []))].join(', ');
+
+function News({ batch, id, state }: { batch?: NewsBatch; id: string; state: 'idle' | 'busy' | 'failed' }) {
+  const items = batch?.items[id] ?? [];
+  return (
+    <div>
+      <Section title="Notícias (30 dias)">
+        {!items.length && <Empty>{state === 'busy' ? 'Buscando notícias…' : batch?.items[id] ? 'Nenhuma notícia recente com este nome no título.' : 'A fonte de notícias não respondeu. Tente atualizar mais tarde.'}</Empty>}
+        {items.map((n) => (
+          <a key={n.url} href={n.url} target="_blank" rel="noreferrer" className="block border-b border-line px-4 py-2.5 text-[14px] last:border-b-0 active:bg-fill">
+            <span className="break-words">{n.title}</span>
+            {n.topic && <span className="block text-[13px] font-medium text-warn">Para ler: {n.topic}</span>}
+            <span className="block text-[12px] text-ink2">{n.source}, {dateBR(n.date)} <span className="text-accent">Abrir notícia</span></span>
+          </a>
+        ))}
+      </Section>
+      {batch && <p className="mt-2 px-1 text-[12px] text-ink2">Buscadas em {when(batch.fetchedAt)}{state === 'failed' ? ' (a busca de agora falhou)' : ''} no <a className="text-accent" href="https://www.gdeltproject.org/" target="_blank" rel="noreferrer">GDELT Project</a>. O alerta vem de palavras do título e não muda a nota.</p>}
+    </div>
+  );
+}
+
 function Notes({ title, items }: { title: string; items: string[] }) {
   return (
     <Section title={title}>
@@ -289,7 +318,8 @@ const HELP: { title: string; items: string[] }[] = [
     'O arquivo do Tesouro pode incluir títulos que só estão disponíveis para resgate. Confira no site do Tesouro Direto.',
   ] },
   { title: 'Limites', items: [
-    'O modelo usa o lucro dos últimos 12 meses e as mesmas premissas para todas as empresas. Ele não conhece notícias, governança nem mudanças no setor.',
+    'O modelo usa o lucro dos últimos 12 meses e as mesmas premissas para todas as empresas. Ele não avalia governança nem mudanças no setor.',
+    'As notícias aparecem com título, site e data. O app só avisa quando o título cita um tema de risco, e isso não muda a nota: leia a notícia antes de decidir.',
     'As cotações têm atraso e podem ser do pregão anterior.',
   ] },
 ];

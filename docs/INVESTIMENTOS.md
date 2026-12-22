@@ -24,6 +24,7 @@ calculado. O servidor reaproveita um resultado completo por até 10 minutos.
 | Balanços das empresas | CVM, dados abertos (ITR e DFP) | Oficial. Trimestre, ano e lucro normal de 5 anos |
 | Carteira e vacância dos FIIs | CVM, informes mensal e trimestral | Oficial, mas preenchido pelo próprio fundo |
 | Comunicados das empresas | CVM, dados abertos (FCA e IPE) | Oficial, atualizado semanalmente. Só ações |
+| Notícias dos finalistas | GDELT Project (DOC 2.0) | Aberto, com citação obrigatória. Uma consulta a cada 5 s; pode recusar em horário cheio |
 | Selic e IPCA | Banco Central (SGS 432 e 13522) | Oficial. Reserva da Selic: histórico do Copom |
 | Inflação esperada | Banco Central (Focus, 12 meses) | Oficial. Reserva: IPCA de 12 meses |
 | Títulos públicos | Tesouro Transparente | Oficial, atualizado em dias úteis |
@@ -95,6 +96,15 @@ pena com lucro 30% menor. Nos FIIs: renda, distribuição, P/VP, ocupação e va
 10% menos renda). Se ninguém passa, a tela diz isso e mostra quem tem menos pendências. Até 4 ativos fora do
 topo que cumprem o essencial também são pesquisados.
 
+## Notícias
+
+`GET /api/noticias` roda depois do ranking, para uma fonte lenta não derrubar a triagem. Faz uma só consulta ao
+GDELT com os códigos dos finalistas (30 dias, em português) e guarda por 1 hora no CDN. A notícia só é ligada ao ativo se o
+título traz o código ou o nome. `news.ts` avisa quando o título cita um tema de risco (recuperação judicial, fraude,
+calote, corte de dividendos e outros). É regra de palavras: pode errar, por isso não muda a nota nem o destaque.
+Guardamos só título, site, data e link. Google Notícias proíbe robôs e os termos do Money Times e do Seu Dinheiro
+proíbem reproduzir o conteúdo, por isso não são lidos direto.
+
 ## Para o seu bolso
 
 `personal.ts` só lê os lançamentos, no aparelho: média de sobra de até 3 meses fechados, menor saldo previsto
@@ -113,6 +123,6 @@ a data de hoje como data da compra. O que é digitado não é guardado.
 A vacância é a que o fundo declara à CVM e pode divergir do relatório do gestor. Quando ela muda muito entre
 trimestres, o app avisa. A carteira de cotas de outros FIIs não é aberta.
 
-Usa o lucro de 12 meses e as mesmas premissas para todas as empresas. Não lê notícias,
+Usa o lucro de 12 meses e as mesmas premissas para todas as empresas. Não avalia
 governança, contratos dos fundos nem ciclos de setor. Notas de tipos diferentes não são comparáveis. Comparar um
 trimestre com a média do ano engana em setores sazonais, como varejo e agronegócio.
